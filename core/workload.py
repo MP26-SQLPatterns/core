@@ -2,23 +2,21 @@ import json
 from pathlib import Path
 from typing import Iterator
 
-from core.models import LogRecord
+from core.models import LogRecord, Manifest, WorkloadEntry, Workload
 
 
-def load_workload(path: Path) -> list:
-    with open(path, "r") as fp:
-        workload_json = json.load(fp, lines=True)
-    return workload_json
+def load_workload(path: Path) -> Workload:
+    with open(path / "manifest.json", "r") as fp:
+        manifest = json.load(fp)
 
-def parse_log_record(log_record_json: dict) -> LogRecord:
-    return LogRecord(
-        query=log_record_json["query"],
-        userId=log_record_json["userId"],
-        timestamp=log_record_json["ts"],
-    )
+    with open(path / "workload.jsonl", "r") as fp:
+        workload = [json.loads(line) for line in fp]
 
-def get_log_stream(path: Path) -> Iterator[LogRecord]:
+    manifest = Manifest(**manifest)
+    entries = [WorkloadEntry(idx=idx, **workload_entry) for idx, workload_entry in enumerate(workload)]
+    return Workload(manifest=manifest, entries=entries)
 
-    workload_json = load_workload(path)
-    for log_record in workload_json:
-        yield parse_log_record(log_record)
+
+def get_log_stream(workload: Workload) -> Iterator[LogRecord]:
+    for workload_entry in workload.entries:
+        yield LogRecord.from_workload_entry(workload_entry)

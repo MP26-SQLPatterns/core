@@ -1,12 +1,15 @@
 import logging
 import sys
+from collections import defaultdict
 from pathlib import Path
 
-from core.detector.detector import Detector, DetectorOrchestrator
-from core.detector.loop_to_join import LoopToJoinDetector
-from core.workload import get_log_stream
+from core.check.checker import GroundTruthChecker
+from core.detect.detector import  DetectorOrchestrator, PatternEventsPerDetector
+from core.detect.loop_to_join.loop_to_join import LoopToJoinDetector
+from core.inform.informer import StdOutInformer
+from core.workload import get_log_stream, load_workload
 
-WORKLOAD = "tiny"
+WORKLOAD = "default"
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -20,14 +23,26 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 def main():
     setup_logging()
 
-    workload_path = Path(__file__).parent / "workloads" / WORKLOAD
-    log_stream = get_log_stream(workload_path)
+    workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
+    workload = load_workload(workload_path)
 
-    detector = DetectorOrchestrator()
-    detector.load_detector(LoopToJoinDetector())
+    detector_orchestrator = DetectorOrchestrator()
+    detector_orchestrator.load_detector(LoopToJoinDetector())
 
+    informer = StdOutInformer()
+
+    log_stream = get_log_stream(workload)
+    events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for log_record in log_stream:
-        detector.handle_query(log_record)
+        event_per_detector = detector_orchestrator.handle_query(log_record)
+        if event_per_detector:
+            for detector, event in event_per_detector.items():
+                events_per_detector[detector].append(event)
+                informer.inform(event)
+
+    checker = GroundTruthChecker(workload)
+    for events in events_per_detector.values():
+        checker.check(events)
 
 
 if __name__ == "__main__":
