@@ -13,7 +13,6 @@ class Detector(ABC):
 
 type PatternEventsPerDetector = dict[Detector, list[PatternEvent]]
 
-
 class DetectorOrchestrator:
     def __init__(self):
         self.detectors = []
