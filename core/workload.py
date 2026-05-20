@@ -1,15 +1,18 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
-from core.models import LogRecord, Manifest, WorkloadEntry, Workload
+from core.models import LogRecord
+from core.models import Manifest
+from core.models import Workload
+from core.models import WorkloadEntry
 
 
 def load_workload(path: Path) -> Workload:
-    with open(path / "manifest.json", "r") as fp:
+    with open(path / "manifest.json") as fp:
         manifest = json.load(fp)
 
-    with open(path / "workload.jsonl", "r") as fp:
+    with open(path / "workload.jsonl") as fp:
         workload = [json.loads(line) for line in fp]
 
     manifest = Manifest(**manifest)

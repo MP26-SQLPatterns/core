@@ -10,7 +10,7 @@ class WorkloadEntry:
     ts: int
     user_id: int
     sql: str
-    pattern: PatternType | None
+    pattern: str | None
     lookalike_for: str | None
     burst_id: int | None
     position: int | None
@@ -49,10 +49,7 @@ class LogRecord:
     @classmethod
     def from_workload_entry(cls, workload_entry: WorkloadEntry) -> LogRecord:
         return cls(
-            idx=workload_entry.idx,
-            user_id=workload_entry.user_id,
-            sql=workload_entry.sql,
-            timestamp=workload_entry.ts
+            idx=workload_entry.idx, user_id=workload_entry.user_id, sql=workload_entry.sql, timestamp=workload_entry.ts
         )
 
 
@@ -66,6 +63,7 @@ class PatternType(StrEnum):
 class PatternEvent(ABC):
     type: PatternType
     records: list[LogRecord]
+
 
 @dataclass
 class PatternStartEvent(PatternEvent):

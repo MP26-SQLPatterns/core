@@ -1,13 +1,13 @@
 import logging
 
-from core.detect.detector import PatternEventsPerDetector
-from core.models import Workload, PatternEvent, PatternEndEvent, WorkloadEntry
+from core.models import PatternEndEvent
+from core.models import PatternEvent
+from core.models import Workload
 
 logger = logging.getLogger("checker")
 
 
 class GroundTruthChecker:
-
     def __init__(self, workload: Workload):
         self.workload = workload
 

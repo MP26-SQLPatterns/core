@@ -1,15 +1,16 @@
-from abc import abstractmethod, ABC
+from abc import ABC
+from abc import abstractmethod
 
-from core.models import LogRecord, PatternEvent
+from core.models import LogRecord
+from core.models import PatternEvent
 
 
 class Detector(ABC):
     @abstractmethod
-    def handle_query(self, log_record: LogRecord) -> PatternEvent | None:
+    def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         raise NotImplementedError
 
 
-type PatternEventPerDetector = dict[Detector, PatternEvent]
 type PatternEventsPerDetector = dict[Detector, list[PatternEvent]]
 
 
@@ -20,7 +21,7 @@ class DetectorOrchestrator:
     def load_detector(self, detector_cls: Detector):
         self.detectors.append(detector_cls)
 
-    def handle_query(self, log_record: LogRecord) -> PatternEventPerDetector:
+    def handle_query(self, log_record: LogRecord) -> PatternEventsPerDetector:
         # todo: threads?
         event_per_detector = {}
         for detector in self.detectors:
