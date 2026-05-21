@@ -22,7 +22,7 @@ SELECT_FROM_REGEX = re.compile(
 
 class Bucket:
     def __init__(self) -> None:
-        self.l = []
+        self.entries = []
     
     def matches(query):
         pass
@@ -30,7 +30,7 @@ class Bucket:
 class LoopToJoinBucket(Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__()
-        self.l.append(initial_entry)
+        self.entries.append(initial_entry)
 
     def extract_selection_predicates_set(self, query):
         match = WHERE_REGEX.search(query)
@@ -50,16 +50,16 @@ class LoopToJoinBucket(Bucket):
 
     def matches(self, query: LogRecord):
         # bucket cannot be empty
-        if len(self.l) > 0:
+        if len(self.entries) > 0:
             # projection predicates must be identical
-            if self.extract_projection_predicates_str(query.sql) != self.extract_projection_predicates_str(self.l[0].sql):
+            if self.extract_projection_predicates_str(query.sql) != self.extract_projection_predicates_str(self.entries[0].sql):
                 return False
             query_selection_predicates = self.extract_selection_predicates_set(query.sql)
-            bucket_selection_predicates = self.extract_selection_predicates_set(self.l[0].sql)
+            bucket_selection_predicates = self.extract_selection_predicates_set(self.entries[0].sql)
             # the number of predicates must be the same
             if len(query_selection_predicates) == len(bucket_selection_predicates):
                 differences = query_selection_predicates.symmetric_difference(bucket_selection_predicates)
-                # there must be exactly one predicate that is different
+                # there must be exactly one predicate that is different, therefore there are two elements that are not in both
                 if len(differences) == 2:
                     parts = [re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences]
                     # this predicate must be an '=' predicate where its variable is the same and only the value is different
@@ -79,13 +79,13 @@ class LoopToJoinDetector(Detector):
     def handle_query(self, log_record: LogRecord) -> PatternEvent | None:
         event = None
         for b in list(self.buckets):
-            if b.l[-1].timestamp < log_record.timestamp - STALE:
-                if len(b.l) >= TRIGGER:
-                    event = PatternEndEvent(type=PatternType.LoopToJoin, records=b.l)
+            if b.entries[-1].timestamp < log_record.timestamp - STALE:
+                if len(b.entries) >= TRIGGER:
+                    event = PatternEndEvent(type=PatternType.LoopToJoin, records=b.entries)
                 self.buckets.remove(b)
                 continue
             if b.matches(log_record):
-                b.l.append(log_record)
+                b.entries.append(log_record)
                 return
             
         self.buckets.add(LoopToJoinBucket(log_record))
