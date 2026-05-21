@@ -6,7 +6,7 @@ from pathlib import Path
 from core.check.claude_checker import ClaudeGroundTruthChecker
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
-from core.detect.loop_to_join.loop_to_join import LoopToJoinDetector
+from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
 from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
     NotMergingProjectionPredicatesDetector,
 )
