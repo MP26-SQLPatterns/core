@@ -7,6 +7,12 @@ from core.check.claude_checker import ClaudeGroundTruthChecker
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
+from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
+    NotMergingProjectionPredicatesDetector,
+)
+from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
+    NotMergingSelectionPredicatesDetector,
+)
 from core.inform.informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
@@ -33,12 +39,8 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    #detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE
-        for detector in detector_orchestrator.detectors
-        if detector.PATTERN_TYPE is not None
-    }
+    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
 
     informer = StdOutInformer()
 
