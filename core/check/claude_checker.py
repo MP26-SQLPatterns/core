@@ -142,22 +142,30 @@ class CheckerReport:
 
 
 class ClaudeGroundTruthChecker:
-    def __init__(self, workload: Workload):
+    def __init__(self, workload: Workload, include_lookalikes: bool = False):
         self.workload = workload
+        self.include_lookalikes = include_lookalikes
         self._gt_instances: list[GroundTruthInstance] = self._build_ground_truth()
+
+    def _effective_pattern(self, entry: WorkloadEntry) -> PatternType | None:
+        pattern = entry.pattern
+        if pattern is None and self.include_lookalikes:
+            pattern = entry.lookalike_for
+        return PatternType(pattern) if pattern is not None else None
 
     # ── Ground truth reconstruction ──────────────────────────────────────────
 
     def _build_ground_truth(self) -> list[GroundTruthInstance]:
         """
         Group annotated entries by (pattern_type, burst_id).
-        Entries with pattern=None are clean queries and are excluded.
+        Lookalikes can optionally be treated as instances of the pattern they imitate.
         """
         groups: dict[tuple[PatternType, int], list[int]] = defaultdict(list)
         for entry in self.workload.entries:
-            if entry.pattern is None:
+            pattern = self._effective_pattern(entry)
+            if pattern is None:
                 continue
-            key = (entry.pattern, entry.burst_id)
+            key = (pattern, entry.burst_id)
             groups[key].append(entry.idx)
 
         return [
@@ -177,9 +185,10 @@ class ClaudeGroundTruthChecker:
 
         for record in end_event.records:
             entry: WorkloadEntry = self.workload.entries[record.idx]
-            if entry.pattern is None:
+            pattern = self._effective_pattern(entry)
+            if pattern is None:
                 clean.append(record.idx)
-            elif entry.pattern == end_event.type:
+            elif pattern == end_event.type:
                 matching.append(record.idx)
                 if entry.burst_id is not None:
                     overlapping_bursts.add(entry.burst_id)

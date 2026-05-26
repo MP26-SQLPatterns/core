@@ -14,6 +14,7 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
+INCLUDE_LOOKALIKES = True
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -59,7 +60,7 @@ def main():
         events_per_detector[detector].extend(events)
     informer.inform(current_events)
 
-    checker = ClaudeGroundTruthChecker(workload)
+    checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
         all_events.extend(events)
