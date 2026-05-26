@@ -7,10 +7,9 @@ from core.check.claude_checker import ClaudeGroundTruthChecker
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
-from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
-    NotMergingProjectionPredicatesDetector,
-)
 from core.inform.informer import StdOutInformer
+from core.models import PatternEvent
+from core.models import PatternType
 from core.workload import get_log_stream
 from core.workload import load_workload
 
@@ -34,7 +33,12 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    #detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    enabled_pattern_types: set[PatternType] = {
+        detector.PATTERN_TYPE
+        for detector in detector_orchestrator.detectors
+        if detector.PATTERN_TYPE is not None
+    }
 
     informer = StdOutInformer()
 
@@ -42,13 +46,17 @@ def main():
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for log_record in log_stream:
         events = detector_orchestrator.handle_query(log_record)
-        informer.inform(list(*events.values()))
-        for d, e in events.items():
-            events_per_detector[d].extend(e)
+        current_events: list[PatternEvent] = []
+        for detector, detector_events in events.items():
+            current_events.extend(detector_events)
+            events_per_detector[detector].extend(detector_events)
+        informer.inform(current_events)
 
     checker = ClaudeGroundTruthChecker(workload)
+    all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
-        checker.check(events)
+        all_events.extend(events)
+    checker.check(all_events, pattern_types=enabled_pattern_types)
 
 
 if __name__ == "__main__":

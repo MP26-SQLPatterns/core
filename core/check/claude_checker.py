@@ -217,25 +217,34 @@ class ClaudeGroundTruthChecker:
         pattern_events: list[PatternEvent],
         run_label: str = "run",
         output_dir: str = ".",
+        pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
-        end_events = [e for e in pattern_events if isinstance(e, PatternEndEvent)]
+        checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
+        end_events = [
+            e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types
+        ]
 
         # --- Detection-side results ---
         detection_results: list[DetectionMatchResult] = [self._match_detection(e) for e in end_events]
 
-        # Collect all indices that were matched correctly (TP hits for recall)
-        correctly_detected_indices: set[int] = set()
+        # Collect correctly matched indices by pattern type so detections for one
+        # pattern cannot improve recall for another pattern.
+        correctly_detected_indices: dict[PatternType, set[int]] = defaultdict(set)
         for dr in detection_results:
-            correctly_detected_indices.update(dr.matching_indices)
+            correctly_detected_indices[dr.detected_type].update(dr.matching_indices)
 
         # --- Ground-truth-side results ---
         gt_results: list[GroundTruthMatchResult] = [
-            self._match_ground_truth(gt, correctly_detected_indices) for gt in self._gt_instances
+            self._match_ground_truth(gt, correctly_detected_indices[gt.pattern_type])
+            for gt in self._gt_instances
+            if gt.pattern_type in checked_pattern_types
         ]
 
         # --- Per-type aggregation ---
         per_type: dict[str, PatternTypeStats] = {}
         for pt in PatternType:
+            if pt not in checked_pattern_types:
+                continue
             stats = PatternTypeStats(pattern_type=pt.value)
             # Ground truth totals
             for gt in self._gt_instances:
@@ -331,6 +340,8 @@ class ClaudeGroundTruthChecker:
         logger.info(sep)
 
         for pt in PatternType:
+            if pt.value not in report.per_type:
+                continue
             s = report.per_type[pt.value]
             logger.info(
                 f"  {pt.value:<6}  "
@@ -362,6 +373,8 @@ class ClaudeGroundTruthChecker:
         logger.info("  Visual overview")
         logger.info(sep)
         for pt in PatternType:
+            if pt.value not in report.per_type:
+                continue
             s = report.per_type[pt.value]
             logger.info(
                 f"  {pt.value:<6}  P {self._bar(s.precision)}  R {self._bar(s.recall)}  F1 {self._fmt_pct(s.f1)}"
