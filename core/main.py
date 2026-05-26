@@ -52,6 +52,13 @@ def main():
             events_per_detector[detector].extend(detector_events)
         informer.inform(current_events)
 
+    current_events: list[PatternEvent] = []
+    for detector in detector_orchestrator.detectors:
+        events = detector.clean_up()
+        current_events.extend(events)
+        events_per_detector[detector].extend(events)
+    informer.inform(current_events)
+
     checker = ClaudeGroundTruthChecker(workload)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():

@@ -135,7 +135,6 @@ class SimpleDetector(Detector):
                     type=self.PATTERN_TYPE,
                     records=b.entries,
                 ))
-            self.buckets.remove(b)
         return events
 
 #### TOOLS ####

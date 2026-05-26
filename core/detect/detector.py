@@ -9,6 +9,10 @@ class Detector(ABC):
     @abstractmethod
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         raise NotImplementedError
+    
+    @abstractmethod
+    def clean_up(self) -> list[PatternEvent]:
+        raise NotImplementedError
 
 
 type PatternEventsPerDetector = dict[Detector, list[PatternEvent]]
