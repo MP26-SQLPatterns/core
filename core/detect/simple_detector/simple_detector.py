@@ -103,7 +103,7 @@ class SimpleDetector(Detector):
     BUCKET_CLASS = None
     PATTERN_TYPE = None
 
-    def handle_query(self, log_record: LogRecord) -> PatternEvent | None:
+    def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         event = None
         for b in list(self.buckets):
             # stale bucket handling
@@ -123,7 +123,7 @@ class SimpleDetector(Detector):
 
         # create new bucket if no matching bucket was found
         self.buckets.add(self.BUCKET_CLASS(log_record))
-        return event
+        return [event] if event else []
 
     def clean_up(self) -> list[PatternEvent]:
         pass
