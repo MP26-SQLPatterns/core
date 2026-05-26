@@ -37,7 +37,8 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 
 def main():
     setup_logging(logging.INFO)
-
+    with open("file.txt", "w", encoding="utf-8") as f:
+        f.write("\n")
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 

@@ -38,9 +38,19 @@ BROKEN_RANGE_REGEX = re.compile(
 )
 
 BROKEN_LIST_REGEX = re.compile(
+    r"""\bWHERE\b
+    .*
+    (?P<col1>\w+)\s*=\s*'(?P<literal1>[^']*)'
+    \s+AND\s+
+    (?P<col2>\w+)\s*=\s*'(?P<literal2>[^']*)'
+    """,
+    re.IGNORECASE | re.VERBOSE | re.DOTALL,
+)
+
+BROKEN_GROUP_REGEX = re.compile(
     r"""
     (?P<col1>\w+)\s*
-    =\s*
+    =\s*w
     '(?P<literal1>\w*)'
     \s+AND\s+
     (?P<col2>\w+)\s*
@@ -73,6 +83,21 @@ def extract_date_range(sql: str):
 
 def extract_list_literal(sql: str):
     match = BROKEN_LIST_REGEX.search(sql)
+    if not match:
+        return None
+
+    col1, col2 = sorted([match.group("col1"), match.group("col2")])
+
+    return {
+        "col1": col1,
+        "col2": col2,
+        "literal1": match.group("literal1"),
+        "literal2": match.group("literal2"),
+    }
+
+
+def extract_group_literal(sql: str):
+    match = BROKEN_GROUP_REGEX.search(sql)
     if not match:
         return None
 
@@ -121,15 +146,15 @@ def is_list_subpattern(current_sql: str, base_sql: str):
     current_list = extract_list_literal(current_sql)
 
     if not base_list or not current_list:
-        """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### at least one list not found ########\n")"""
+        with open("file.txt", "a", encoding="utf-8") as f:
+            f.write("\n ##### at least one list not found ########\n")
         return False
 
     lists_match = {base_list["col1"], base_list["col2"]} == {
         current_list["col1"],
         current_list["col2"],
     }
-    """with open("file.txt", "a", encoding="utf-8") as f:
+    with open("file.txt", "a", encoding="utf-8") as f:
         f.write("\n ##### base_list[col1], current_list[col1] ########\n")
         f.write(str(base_list["col1"]))
         f.write(str(current_list["col1"]))
@@ -137,14 +162,14 @@ def is_list_subpattern(current_sql: str, base_sql: str):
         f.write(str(base_list["col2"]))
         f.write(str(current_list["col2"]))
         f.write("\n ##### Lists match? ########\n")
-        f.write(str(lists_match))"""
+        f.write(str(lists_match))
 
     return lists_match
 
 
 def is_group_subpattern(current_sql: str, base_sql: str):
-    base_group = extract_list_literal(base_sql)
-    current_group = extract_list_literal(current_sql)
+    base_group = extract_group_literal(base_sql)
+    current_group = extract_group_literal(current_sql)
 
     if not base_group or not current_group:
         """with open("file.txt", "a", encoding="utf-8") as f:
