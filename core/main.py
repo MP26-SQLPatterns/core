@@ -47,6 +47,12 @@ def main():
         if detector.PATTERN_TYPE is not None
     }
 
+    enabled_pattern_types: set[PatternType] = {
+        detector.PATTERN_TYPE
+        for detector in detector_orchestrator.detectors
+        if detector.PATTERN_TYPE is not None
+    }
+
     informer = StdOutInformer()
 
     log_stream = get_log_stream(workload)
