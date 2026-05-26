@@ -34,15 +34,18 @@ BROKEN_RANGE_REGEX = re.compile(
     (?P<op2>>=|<=|>|<)\s*
     DATE\s*'(?P<date2>\d{4}-\d{2}-\d{2})'
     """,
-    re.IGNORECASE | re.VERBOSE,
+    re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
 BROKEN_LIST_REGEX = re.compile(
-    r"""\bWHERE\b
-    .*
-    (?P<col1>\w+)\s*=\s*'(?P<literal1>[^']*)'
-    \s+AND\s+
-    (?P<col2>\w+)\s*=\s*'(?P<literal2>[^']*)'
+    r"""
+    \bWHERE\b
+    .*?
+    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[^']+)'
+    .*?
+    AND
+    .*?
+    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[^']+)'
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
@@ -57,7 +60,7 @@ BROKEN_GROUP_REGEX = re.compile(
     =\s*
     '(?P<literal2>\w*)'
     """,
-    re.IGNORECASE | re.VERBOSE,
+    re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
 TRIGGER = 3
@@ -146,15 +149,15 @@ def is_list_subpattern(current_sql: str, base_sql: str):
     current_list = extract_list_literal(current_sql)
 
     if not base_list or not current_list:
-        with open("file.txt", "a", encoding="utf-8") as f:
-            f.write("\n ##### at least one list not found ########\n")
+        """with open("file.txt", "a", encoding="utf-8") as f:
+        f.write("\n ##### at least one list not found ########\n")"""
         return False
 
     lists_match = {base_list["col1"], base_list["col2"]} == {
         current_list["col1"],
         current_list["col2"],
     }
-    with open("file.txt", "a", encoding="utf-8") as f:
+    """with open("file.txt", "a", encoding="utf-8") as f:
         f.write("\n ##### base_list[col1], current_list[col1] ########\n")
         f.write(str(base_list["col1"]))
         f.write(str(current_list["col1"]))
@@ -162,7 +165,7 @@ def is_list_subpattern(current_sql: str, base_sql: str):
         f.write(str(base_list["col2"]))
         f.write(str(current_list["col2"]))
         f.write("\n ##### Lists match? ########\n")
-        f.write(str(lists_match))
+        f.write(str(lists_match))"""
 
     return lists_match
 
