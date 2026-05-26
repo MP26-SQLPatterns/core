@@ -24,8 +24,8 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if not self.entries:
             return False
 
-        base = self.entries[0].sql
-        current_query = query.sql
+        base = self.entries[0].sql.replace("\n", " ")
+        current_query = query.sql.replace("\n", " ")
 
         clauses_to_compare_for_exact_match = [
             "SELECT",
@@ -51,12 +51,15 @@ class LoopToJoinBucket(simple_detector.Bucket):
                     for d in differences
                 ]
                 # this predicate must be an '=' predicate where its variable is the same and only the value is different
-                if (
-                    parts[0][1] == "="
-                    and parts[1][1] == "="
-                    and parts[0][0] == parts[1][0]
-                ):
-                    return True
+                if len(parts[0]) > 2 and len(parts[1]) > 2:
+                    if (
+                        parts[0][1] == "="
+                        and parts[1][1] == "="
+                        and parts[0][0] == parts[1][0]
+                    ):
+                        return True
+                    
+        return False
 
 
 class LoopToJoinDetector(SimpleDetector):

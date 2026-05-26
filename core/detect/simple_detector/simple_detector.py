@@ -20,27 +20,27 @@ SELECT_REGEX = re.compile(
 )  # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
 
 FROM_REGEX = re.compile(
-    r"\bFROM\b\s*(?P<from>.*?)(?=CLAUSE_BOUNDARY|\Z)",
+    r"\bFROM\b\s*(?P<from>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 WHERE_REGEX = re.compile(
-    r"\bWHERE\b\s+(?P<where>.*?)(?=CLAUSE_BOUNDARY|\Z)",
+    r"\bWHERE\b\s+(?P<where>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 GROUP_BY_REGEX = re.compile(
-    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?=CLAUSE_BOUNDARY|\Z)",
+    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 HAVING_REGEX = re.compile(
-    r"\bHAVING\b\s+(?P<having>.*?)(?=CLAUSE_BOUNDARY|\Z)",
+    r"\bHAVING\b\s+(?P<having>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 ORDER_BY_REGEX = re.compile(
-    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?=CLAUSE_BOUNDARY|\Z)",
+    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
@@ -104,30 +104,39 @@ class SimpleDetector(Detector):
     PATTERN_TYPE = None
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
-        event = None
-        for b in list(self.buckets):
-            # stale bucket handling
-            if b.entries[-1].timestamp < log_record.timestamp - STALE:
-                if len(b.entries) >= TRIGGER:
-                    event = PatternEndEvent(
-                        type=self.PATTERN_TYPE,
-                        records=b.entries,
-                    )
-                self.buckets.remove(b)
-                continue
+      events = []
+      matched_bucket = None
 
-            # matching logic
-            if b.matches(log_record):
-                b.entries.append(log_record)
-                return None
+      for b in list(self.buckets):
+          if b.entries[-1].timestamp < log_record.timestamp - STALE:
+              if len(b.entries) >= TRIGGER:
+                  events.append(PatternEndEvent(
+                      type=self.PATTERN_TYPE,
+                      records=b.entries,
+                  ))
+              self.buckets.remove(b)
+              continue
 
-        # create new bucket if no matching bucket was found
-        self.buckets.add(self.BUCKET_CLASS(log_record))
-        return [event] if event else []
+          if matched_bucket is None and b.matches(log_record):
+              matched_bucket = b
+
+      if matched_bucket is not None:
+          matched_bucket.entries.append(log_record)
+      else:
+          self.buckets.add(self.BUCKET_CLASS(log_record))
+
+      return events
 
     def clean_up(self) -> list[PatternEvent]:
-        pass
-
+        events = []
+        for b in list(self.buckets):
+            if len(b.entries) >= TRIGGER:
+                events.append(PatternEndEvent(
+                    type=self.PATTERN_TYPE,
+                    records=b.entries,
+                ))
+            self.buckets.remove(b)
+        return events
 
 #### TOOLS ####
 
