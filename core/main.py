@@ -10,6 +10,9 @@ from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDete
 from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
     NotMergingProjectionPredicatesDetector,
 )
+from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
+    NotMergingSelectionPredicatesDetector,
+)
 from core.inform.informer import StdOutInformer
 from core.workload import get_log_stream
 from core.workload import load_workload
@@ -35,6 +38,7 @@ def main():
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
 
     informer = StdOutInformer()
 
