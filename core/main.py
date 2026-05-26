@@ -13,6 +13,9 @@ from core.detect.simple_detector.not_merging_projection_predicates.not_merging_p
 from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
     NotMergingSelectionPredicatesDetector,
 )
+from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
+    NotMergingSelectionPredicatesDetector,
+)
 from core.inform.informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
