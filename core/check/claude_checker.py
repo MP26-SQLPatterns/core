@@ -92,10 +92,12 @@ class PatternTypeStats:
     true_positives: int = 0
     false_positives: int = 0
     partial_detections: int = 0
+    precision_credit: float = 0.0
     # Recall side (ground-truth-instance-level)
     fully_covered: int = 0  # TP on recall side
     partially_covered: int = 0  # partial on recall side
     missed: int = 0  # FN
+    recall_credit: float = 0.0
     # Ground truth totals
     gt_instance_count: int = 0
     gt_entry_count: int = 0
@@ -105,15 +107,14 @@ class PatternTypeStats:
         denom = self.true_positives + self.false_positives + self.partial_detections
         if denom == 0:
             return None
-        # Partial detections count as 0.5 toward precision
-        return (self.true_positives + 0.5 * self.partial_detections) / denom
+        return self.precision_credit / denom
 
     @property
     def recall(self) -> float | None:
         denom = self.fully_covered + self.partially_covered + self.missed
         if denom == 0:
             return None
-        return (self.fully_covered + 0.5 * self.partially_covered) / denom
+        return self.recall_credit / denom
 
     @property
     def f1(self) -> float | None:
@@ -255,6 +256,9 @@ class ClaudeGroundTruthChecker:
             for dr in detection_results:
                 if dr.detected_type != pt:
                     continue
+                detected_size = len(dr.detected_indices)
+                if detected_size:
+                    stats.precision_credit += len(dr.matching_indices) / detected_size
                 if dr.is_true_positive:
                     stats.true_positives += 1
                 elif dr.is_false_positive:
@@ -265,6 +269,9 @@ class ClaudeGroundTruthChecker:
             for gr in gt_results:
                 if gr.instance.pattern_type != pt:
                     continue
+                gt_size = len(gr.instance.entry_indices)
+                if gt_size:
+                    stats.recall_credit += len(gr.detected_indices) / gt_size
                 if gr.is_true_positive:
                     stats.fully_covered += 1
                 elif gr.is_false_negative:
@@ -278,14 +285,16 @@ class ClaudeGroundTruthChecker:
         total_tp = sum(s.true_positives for s in per_type.values())
         total_fp = sum(s.false_positives for s in per_type.values())
         total_partial = sum(s.partial_detections for s in per_type.values())
-        total_covered = sum(s.fully_covered for s in per_type.values())
-        total_partial_cov = sum(s.partially_covered for s in per_type.values())
-        total_missed = sum(s.missed for s in per_type.values())
+        total_precision_credit = sum(s.precision_credit for s in per_type.values())
+        total_recall_credit = sum(s.recall_credit for s in per_type.values())
 
         prec_denom = total_tp + total_fp + total_partial
-        rec_denom = total_covered + total_partial_cov + total_missed
-        overall_precision = (total_tp + 0.5 * total_partial) / prec_denom if prec_denom else None
-        overall_recall = (total_covered + 0.5 * total_partial_cov) / rec_denom if rec_denom else None
+        rec_denom = sum(
+            s.fully_covered + s.partially_covered + s.missed
+            for s in per_type.values()
+        )
+        overall_precision = total_precision_credit / prec_denom if prec_denom else None
+        overall_recall = total_recall_credit / rec_denom if rec_denom else None
         overall_f1 = (
             2 * overall_precision * overall_recall / (overall_precision + overall_recall)
             if overall_precision and overall_recall
@@ -476,9 +485,11 @@ class ClaudeGroundTruthChecker:
                     "true_positives": v.true_positives,
                     "false_positives": v.false_positives,
                     "partial_detections": v.partial_detections,
+                    "precision_credit": v.precision_credit,
                     "fully_covered_gt": v.fully_covered,
                     "partially_covered_gt": v.partially_covered,
                     "missed_gt": v.missed,
+                    "recall_credit": v.recall_credit,
                     "gt_instance_count": v.gt_instance_count,
                     "gt_entry_count": v.gt_entry_count,
                 }
