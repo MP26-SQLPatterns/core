@@ -120,15 +120,12 @@ class SimpleDetector(Detector):
                 continue
 
             if matched_bucket is None and b.matches(log_record):
-                # in the MSP Pattern, we need to update the base for handling date ranges
-                if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:
-                    b.entries.insert(0, log_record)
                 matched_bucket = b
 
         if matched_bucket is not None:
             # in the MSP Pattern, we need to update the base for handling date ranges
             if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:
-                b.entries.insert(0, log_record)
+                matched_bucket.entries.insert(0, log_record)
             else:
                 matched_bucket.entries.append(log_record)
         else:
