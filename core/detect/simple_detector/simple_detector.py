@@ -86,7 +86,7 @@ class Bucket:
         pass
 
 
-TRIGGER = 3
+TRIGGER = 4
 STALE = 10_000
 
 

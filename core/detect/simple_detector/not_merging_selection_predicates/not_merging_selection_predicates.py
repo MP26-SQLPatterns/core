@@ -63,9 +63,6 @@ BROKEN_GROUP_REGEX = re.compile(
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
-TRIGGER = 3
-STALE = 10_000
-
 
 def extract_date_range(sql: str):
     match = BROKEN_RANGE_REGEX.search(sql)
@@ -206,6 +203,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
             ) != simple_detector.extract_clause_set(base, clause):
                 return False
 
+        range_subpattern, list_subpattern, group_subpattern = False, False, False
         range_subpattern = is_range_subpattern(current_query, base)
         list_subpattern = is_list_subpattern(current_query, base)
         group_subpattern = is_group_subpattern(current_query, base)
