@@ -20,27 +20,27 @@ SELECT_REGEX = re.compile(
 )  # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
 
 FROM_REGEX = re.compile(
-    r"\bFROM\b\s*(?P<from>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bFROM\b\s*(?P<from>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 WHERE_REGEX = re.compile(
-    r"\bWHERE\b\s+(?P<where>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bWHERE\b\s+(?P<where>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 GROUP_BY_REGEX = re.compile(
-    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 HAVING_REGEX = re.compile(
-    r"\bHAVING\b\s+(?P<having>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bHAVING\b\s+(?P<having>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 ORDER_BY_REGEX = re.compile(
-    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
@@ -104,42 +104,50 @@ class SimpleDetector(Detector):
     PATTERN_TYPE = None
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
-      events = []
-      matched_bucket = None
+        events = []
+        matched_bucket = None
 
-      for b in list(self.buckets):
-          if b.entries[-1].timestamp < log_record.timestamp - STALE:
-              if len(b.entries) >= TRIGGER:
-                  events.append(PatternEndEvent(
-                      type=self.PATTERN_TYPE,
-                      records=b.entries,
-                  ))
-              self.buckets.remove(b)
-              continue
+        for b in list(self.buckets):
+            if b.entries[-1].timestamp < log_record.timestamp - STALE:
+                if len(b.entries) >= TRIGGER:
+                    events.append(
+                        PatternEndEvent(
+                            type=self.PATTERN_TYPE,
+                            records=b.entries,
+                        )
+                    )
+                self.buckets.remove(b)
+                continue
 
-          if matched_bucket is None and b.matches(log_record):
+            if matched_bucket is None and b.matches(log_record):
                 # in the MSP Pattern, we need to update the base for handling date ranges
                 if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:
-                    b.entries.append(b.entries[0])
-                    b.entries[0] = log_record    
+                    b.entries.insert(0, log_record)
                 matched_bucket = b
 
-      if matched_bucket is not None:
-          matched_bucket.entries.append(log_record)
-      else:
-          self.buckets.add(self.BUCKET_CLASS(log_record))
+        if matched_bucket is not None:
+            # in the MSP Pattern, we need to update the base for handling date ranges
+            if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:
+                b.entries.insert(0, log_record)
+            else:
+                matched_bucket.entries.append(log_record)
+        else:
+            self.buckets.add(self.BUCKET_CLASS(log_record))
 
-      return events
+        return events
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
         for b in list(self.buckets):
             if len(b.entries) >= TRIGGER:
-                events.append(PatternEndEvent(
-                    type=self.PATTERN_TYPE,
-                    records=b.entries,
-                ))
+                events.append(
+                    PatternEndEvent(
+                        type=self.PATTERN_TYPE,
+                        records=b.entries,
+                    )
+                )
         return events
+
 
 #### TOOLS ####
 
