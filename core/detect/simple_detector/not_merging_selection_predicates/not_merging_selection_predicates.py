@@ -41,11 +41,11 @@ BROKEN_LIST_REGEX = re.compile(
     r"""
     \bWHERE\b
     .*?
-    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[^']+)'
+    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z]*)'
     .*?
     AND
     .*?
-    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[^']+)'
+    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z]*)'
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
@@ -119,28 +119,21 @@ def is_range_subpattern(current_sql: str, base_sql: str):
     current_range = extract_date_range(current_sql)
 
     if not base_range or not current_range:
-        """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### Not 2 ranges found########\n")"""
         return False
 
     if base_range["column"] != current_range["column"]:
-        """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### Ranges on different columns ########\n")"""
         return False
 
     dates_match = (
         base_range["later_date"] == current_range["earlier_date"]
         or base_range["earlier_date"] == current_range["later_date"]
     )
-    """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### Dates match? ########\n")
-        f.write(str(dates_match))
-        f.write("\n ##### Base Earlier date, later date: ########\n")
-        f.write(str(base_range["earlier_date"]))
-        f.write(str(base_range["later_date"]))
-        f.write("\n ##### Current Earlier date, later date: ########\n")
-        f.write(str(current_range["earlier_date"]))
-        f.write(str(current_range["later_date"]))"""
+    # XOR construction
+    if (base_range["later_date"] == current_range["earlier_date"]) and (
+        base_range["earlier_date"] == current_range["later_date"]
+    ):
+        dates_match = False
+
     return dates_match
 
 
@@ -149,23 +142,12 @@ def is_list_subpattern(current_sql: str, base_sql: str):
     current_list = extract_list_literal(current_sql)
 
     if not base_list or not current_list:
-        """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### at least one list not found ########\n")"""
         return False
 
     lists_match = {base_list["col1"], base_list["col2"]} == {
         current_list["col1"],
         current_list["col2"],
     }
-    """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### base_list[col1], current_list[col1] ########\n")
-        f.write(str(base_list["col1"]))
-        f.write(str(current_list["col1"]))
-        f.write("\n ##### base_list[col2], current_list[col2] ########\n")
-        f.write(str(base_list["col2"]))
-        f.write(str(current_list["col2"]))
-        f.write("\n ##### Lists match? ########\n")
-        f.write(str(lists_match))"""
 
     return lists_match
 
@@ -175,8 +157,6 @@ def is_group_subpattern(current_sql: str, base_sql: str):
     current_group = extract_group_literal(current_sql)
 
     if not base_group or not current_group:
-        """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### at least one group not found ########\n")"""
         return False
 
     # invalid cases (degenerate grouping)
@@ -190,10 +170,6 @@ def is_group_subpattern(current_sql: str, base_sql: str):
         current_group["col1"],
         current_group["col2"],
     }
-
-    """with open("file.txt", "a", encoding="utf-8") as f:
-        f.write("\n ##### Groups match? ########\n")
-        f.write(str(same_columns))"""
 
     if not same_columns:
         return False
@@ -228,33 +204,13 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
             if simple_detector.extract_clause_set(
                 current_query, clause
             ) != simple_detector.extract_clause_set(base, clause):
-                """with open("file.txt", "a", encoding="utf-8") as f:
-                f.write("\n #####ELIMITATED THE FOLLOWING PAIR: ########\n")
-                f.write("BASE:\n")
-                f.write(base)
-                f.write("CURRENT QUERY:\n")
-                f.write(current_query)
-                f.write("FROM:")
-                f.write(
-                    str(simple_detector.extract_clause_set(current_query, "FROM"))
-                )"""
                 return False
-
-        """with open("file.txt", "a", encoding="utf-8") as f:
-            f.write("\n##### QUERY PAIR #####\n ")
-            f.write(base)
-            f.write(current_query)
-            f.write("---------- \n")"""
 
         range_subpattern = is_range_subpattern(current_query, base)
         list_subpattern = is_list_subpattern(current_query, base)
         group_subpattern = is_group_subpattern(current_query, base)
 
         is_msp = range_subpattern or list_subpattern or group_subpattern
-
-        """with open("file.txt", "a", encoding="utf-8") as f:
-            f.write("\n##### is MSP? ##### \n ")
-            f.write(str(is_msp))"""
 
         return is_msp
 
