@@ -10,10 +10,6 @@ from core.models import (
 
 """Not merging projection predicates searches for queries that have the different arguments in the SELECT clause but are otherwise the same."""
 
-TRIGGER = 3
-STALE = 10_000
-
-
 class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__()
@@ -53,3 +49,5 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
 class NotMergingProjectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
+    MINIMUM_PATTERN_LEN = 3
+
