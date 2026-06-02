@@ -1,13 +1,3 @@
-"""Not-Merging-Selection-Predicates (MSP) anti-pattern templates.
-
-Pattern recipe (MSP). Three flavors:
-    - Range fragmentation: split a date range into N sub-ranges; each
-      sub-query handles one slice.
-    - IN-list expansion: turn a single `IN (a, b, c, ...)` predicate into
-      one query per element.
-    - Group-by fragmentation: emit one query per discrete GROUP BY value.
-"""
-
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 
@@ -22,7 +12,6 @@ from datetime import datetime
 import logging
 
 # REGEX
-DATE_REGEX = re.compile(r"DATE\s*'(?P<date>\d{4}-\d{2}-\d{2})'", re.IGNORECASE)
 
 BROKEN_RANGE_REGEX = re.compile(
     r"""
@@ -52,13 +41,13 @@ BROKEN_LIST_REGEX = re.compile(
 
 BROKEN_GROUP_REGEX = re.compile(
     r"""
-    (?P<col1>\w+)\s*
+    (?P<col1>[\w.]+)\s*
     =\s*w
-    '(?P<literal1>\w*)'
+    '(?P<literal1>[^']*)'
     \s+AND\s+
-    (?P<col2>\w+)\s*
+    (?P<col2>[\w.]+)\s*
     =\s*
-    '(?P<literal2>\w*)'
+    '(?P<literal2>[^']*)'
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
