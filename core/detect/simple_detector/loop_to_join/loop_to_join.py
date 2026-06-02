@@ -1,9 +1,7 @@
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 import re
-import logging
 
-from pathlib import Path
 from core.detect.detector import Detector
 from core.models import (
     LogRecord,
@@ -12,7 +10,7 @@ from core.models import (
     PatternType,
     PatternEndEvent,
 )
-from schema.tpch import SCHEMA, RELATIONSHIPS
+from schema.tpch import RELATIONSHIPS
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
     (r.target, r.source) for r in RELATIONSHIPS
@@ -66,7 +64,8 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if not self.entries:
             return False
 
-        base = self.entries[0].sql.replace("\n", " ")
+        # the base is the query LAST added to the bucket
+        base = self.entries[-1].sql.replace("\n", " ")
         current_query = query.sql.replace("\n", " ")
 
         # CASE 1: only the +1 query is in the bucket
