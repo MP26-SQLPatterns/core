@@ -3,7 +3,7 @@ from core.detect.simple_detector.simple_detector import SimpleDetector
 import re
 from core.detect.detector import Detector
 from core.models import (
-    LogRecord,
+    Query,
     PatternEvent,
     PatternStartEvent,
     PatternType,
@@ -15,7 +15,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
         super().__init__()
         self.entries.append(initial_entry)
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: Query):
         # bucket cannot be empty
         if not self.entries:
             return False

@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from core.detect.detector import Detector
 from core.models import (
-    LogRecord,
+    Query,
     PatternEvent,
     PatternStartEvent,
     PatternType,
@@ -91,8 +91,8 @@ class SimpleDetector(Detector):
     def __init__(self):
         super().__init__()
         # TODO: find / write (lru) data structure to find queries efficiently
-        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
-            list[LogRecord]
+        self.pattern_candidates: dict[str, list[Query]] = defaultdict(
+            list[Query]
         )
         self.buckets = set()
 
@@ -103,27 +103,27 @@ class SimpleDetector(Detector):
 
     TIME_TO_DECAY = 10000
 
-    def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
+    def handle_query(self, query: Query) -> list[PatternEvent]:
       events = []
       matched_bucket = None
 
       for b in list(self.buckets):
-          if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
+          if b.entries[-1].timestamp < query.timestamp - self.TIME_TO_DECAY:
               if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                   events.append(PatternEndEvent(
                       type=self.PATTERN_TYPE,
-                      records=b.entries,
+                      queries=b.entries,
                   ))
               self.buckets.remove(b)
               continue
 
-          if matched_bucket is None and b.matches(log_record):
+          if matched_bucket is None and b.matches(query):
               matched_bucket = b
 
       if matched_bucket is not None:
-          matched_bucket.entries.append(log_record)
+          matched_bucket.entries.append(query)
       else:
-          self.buckets.add(self.BUCKET_CLASS(log_record))
+          self.buckets.add(self.BUCKET_CLASS(query))
 
       return events
 
@@ -133,7 +133,7 @@ class SimpleDetector(Detector):
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                 events.append(PatternEndEvent(
                     type=self.PATTERN_TYPE,
-                    records=b.entries,
+                    queries=b.entries,
                 ))
         return events
 

@@ -40,14 +40,14 @@ class Workload:
 
 
 @dataclass
-class LogRecord:
+class Query:
     idx: int
     user_id: int
     sql: str
     timestamp: int
 
     @classmethod
-    def from_workload_entry(cls, workload_entry: WorkloadEntry) -> LogRecord:
+    def from_workload_entry(cls, workload_entry: WorkloadEntry) -> Query:
         return cls(
             idx=workload_entry.idx, user_id=workload_entry.user_id, sql=workload_entry.sql, timestamp=workload_entry.ts
         )
@@ -62,7 +62,7 @@ class PatternType(StrEnum):
 @dataclass
 class PatternEvent(ABC):
     type: PatternType
-    records: list[LogRecord]
+    queries: list[Query]
 
 
 @dataclass

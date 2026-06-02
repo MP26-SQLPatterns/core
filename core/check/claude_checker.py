@@ -183,23 +183,23 @@ class ClaudeGroundTruthChecker:
         matching, wrong_type, clean = [], [], []
         overlapping_bursts: set[int] = set()
 
-        for record in end_event.records:
-            entry: WorkloadEntry = self.workload.entries[record.idx]
+        for query in end_event.queries:
+            entry: WorkloadEntry = self.workload.entries[query.idx]
             pattern = self._effective_pattern(entry)
             if pattern is None:
-                clean.append(record.idx)
+                clean.append(query.idx)
             elif pattern == end_event.type:
-                matching.append(record.idx)
+                matching.append(query.idx)
                 if entry.burst_id is not None:
                     overlapping_bursts.add(entry.burst_id)
             else:
-                wrong_type.append(record.idx)
+                wrong_type.append(query.idx)
                 if entry.burst_id is not None:
                     overlapping_bursts.add(entry.burst_id)
 
         return DetectionMatchResult(
             detected_type=end_event.type,
-            detected_indices=[r.idx for r in end_event.records],
+            detected_indices=[r.idx for r in end_event.queries],
             matching_indices=matching,
             wrong_type_indices=wrong_type,
             clean_query_indices=clean,

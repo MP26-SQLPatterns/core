@@ -2,7 +2,7 @@ import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 
 from core.models import (
-    LogRecord,
+    Query,
     PatternEvent,
     PatternType,
     PatternEndEvent,
@@ -15,7 +15,7 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
         super().__init__()
         self.entries.append(initial_entry)
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: Query):
         # bucket cannot be empty
         if not self.entries:
             return False

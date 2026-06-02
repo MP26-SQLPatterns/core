@@ -19,6 +19,6 @@ class StdOutInformer(Informer):
         for event in events:
             if isinstance(event, PatternEndEvent):
                 logger.debug(
-                    f"PATTERN DETECTED: {event.type.name} with {len(event.records)} queries"
-                    f" starting from {event.records[-1].idx}"
+                    f"PATTERN DETECTED: {event.type.name} with {len(event.queries)} queries"
+                    f" starting from {event.queries[-1].idx}"
                 )
