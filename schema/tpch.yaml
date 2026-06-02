@@ -1,0 +1,121 @@
+tables:
+  region:
+    rows: 5
+    columns:
+      r_regionkey: {type: int, primary_key: true}
+      r_name: {type: string}
+      r_comment: {type: string}
+
+  nation:
+    rows: 25
+    columns:
+      n_nationkey: {type: int, primary_key: true}
+      n_name: {type: string}
+      n_regionkey: {type: int, foreign_key: region.r_regionkey}
+      n_comment: {type: string}
+
+  supplier:
+    rows: 10000
+    columns:
+      s_suppkey: {type: int, primary_key: true}
+      s_name: {type: string}
+      s_address: {type: string}
+      s_nationkey: {type: int, foreign_key: nation.n_nationkey}
+      s_phone: {type: string}
+      s_acctbal: {type: float}
+      s_comment: {type: string}
+
+  customer:
+    rows: 150000
+    columns:
+      c_custkey: {type: int, primary_key: true}
+      c_name: {type: string}
+      c_address: {type: string}
+      c_nationkey: {type: int, foreign_key: nation.n_nationkey}
+      c_phone: {type: string}
+      c_acctbal: {type: float}
+      c_mktsegment: {type: string}
+      c_comment: {type: string}
+
+  part:
+    rows: 200000
+    columns:
+      p_partkey: {type: int, primary_key: true}
+      p_name: {type: string}
+      p_mfgr: {type: string}
+      p_brand: {type: string}
+      p_type: {type: string}
+      p_size: {type: int}
+      p_container: {type: string}
+      p_retailprice: {type: float}
+      p_comment: {type: string}
+
+  partsupp:
+    rows: 800000
+    columns:
+      ps_partkey: {type: int, primary_key: true, foreign_key: part.p_partkey}
+      ps_suppkey: {type: int, primary_key: true, foreign_key: supplier.s_suppkey}
+      ps_availqty: {type: int}
+      ps_supplycost: {type: float}
+      ps_comment: {type: string}
+
+  orders:
+    rows: 1500000
+    columns:
+      o_orderkey: {type: int, primary_key: true}
+      o_custkey: {type: int, foreign_key: customer.c_custkey}
+      o_orderstatus: {type: string}
+      o_totalprice: {type: float}
+      o_orderdate: {type: date}
+      o_orderpriority: {type: string}
+      o_clerk: {type: string}
+      o_shippriority: {type: int}
+      o_comment: {type: string}
+
+  lineitem:
+    rows: 6000000
+    columns:
+      l_orderkey: {type: int, primary_key: true, foreign_key: orders.o_orderkey}
+      l_partkey: {type: int, foreign_key: part.p_partkey}
+      l_suppkey: {type: int, foreign_key: supplier.s_suppkey}
+      l_linenumber: {type: int, primary_key: true}
+      l_quantity: {type: float}
+      l_extendedprice: {type: float}
+      l_discount: {type: float}
+      l_tax: {type: float}
+      l_returnflag: {type: string}
+      l_linestatus: {type: string}
+      l_shipdate: {type: date}
+      l_commitdate: {type: date}
+      l_receiptdate: {type: date}
+      l_shipinstruct: {type: string}
+      l_shipmode: {type: string}
+      l_comment: {type: string}
+
+relationships:
+  - from: nation.n_regionkey
+    to: region.r_regionkey
+
+  - from: supplier.s_nationkey
+    to: nation.n_nationkey
+
+  - from: customer.c_nationkey
+    to: nation.n_nationkey
+
+  - from: partsupp.ps_partkey
+    to: part.p_partkey
+
+  - from: partsupp.ps_suppkey
+    to: supplier.s_suppkey
+
+  - from: orders.o_custkey
+    to: customer.c_custkey
+
+  - from: lineitem.l_orderkey
+    to: orders.o_orderkey
+
+  - from: lineitem.l_partkey
+    to: part.p_partkey
+
+  - from: lineitem.l_suppkey
+    to: supplier.s_suppkey

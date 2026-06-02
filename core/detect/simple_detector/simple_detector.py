@@ -104,28 +104,34 @@ class SimpleDetector(Detector):
     TIME_TO_DECAY = 10000
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
-      events = []
-      matched_bucket = None
+            events = []
+            matched_bucket = None
 
-      for b in list(self.buckets):
-          if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
-              if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                  events.append(PatternEndEvent(
-                      type=self.PATTERN_TYPE,
-                      records=b.entries,
-                  ))
-              self.buckets.remove(b)
-              continue
+            for b in list(self.buckets):
+                if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
+                    if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                        events.append(
+                            PatternEndEvent(
+                                type=self.PATTERN_TYPE,
+                                records=b.entries,
+                            )
+                        )
+                    self.buckets.remove(b)
+                    continue
 
-          if matched_bucket is None and b.matches(log_record):
-              matched_bucket = b
+                if matched_bucket is None and b.matches(log_record):
+                    matched_bucket = b
 
-      if matched_bucket is not None:
-          matched_bucket.entries.append(log_record)
-      else:
-          self.buckets.add(self.BUCKET_CLASS(log_record))
+            if matched_bucket is not None:
+                # in the MSP Pattern, we need to update the base for handling date ranges, and in the ltj pattern, we also want to look at the last added bucket and not always the +1 query
+                if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates or self.PATTERN_TYPE == PatternType.LoopToJoin:
+                    matched_bucket.entries.insert(0, log_record)
+                else:
+                    matched_bucket.entries.append(log_record)
+            else:
+                self.buckets.add(self.BUCKET_CLASS(log_record))
 
-      return events
+            return events
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
