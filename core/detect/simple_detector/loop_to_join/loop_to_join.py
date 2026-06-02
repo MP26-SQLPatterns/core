@@ -1,6 +1,7 @@
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 import re
+
 from core.detect.detector import Detector
 from core.models import (
     LogRecord,
@@ -9,20 +10,72 @@ from core.models import (
     PatternType,
     PatternEndEvent,
 )
+from schema.tpch import RELATIONSHIPS
+
+RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
+    (r.target, r.source) for r in RELATIONSHIPS
+}
+
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__()
         self.entries.append(initial_entry)
 
+    def schema_match(
+        self, plus_one_query: str, first_loop_query_candidate: str
+    ) -> bool:
+        """Check for key/foreign key relationsships that look like this:
+        plus_one_query: SELECT tableA_PK ... FROM tableA ...
+        first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
+        tableB_FK is a foreign key for tableA_PK"""
+
+        plus_one_query_select = simple_detector.extract_clause_set(
+            plus_one_query, "SELECT"
+        )
+
+        if not plus_one_query_select:
+            return False
+
+        first_loop_query_candidate_where = simple_detector.extract_clause_set(
+            first_loop_query_candidate, "WHERE"
+        )
+        if not first_loop_query_candidate_where:
+            return False
+        else:
+            # check that the candidate one has the pattern WHERE FK = ??
+            for i in first_loop_query_candidate_where:
+                parts = re.split(r"\s*(<=|>=|<>|!=|=|<|>)\s*", i)
+                if len(parts) < 3:
+                    continue
+
+                col, op, value = parts[0].strip(), parts[1], parts[2].strip()
+                if op != "=":
+                    continue
+
+                # check if any combination of these columns from base and candidate are in RELATIONSHIPS
+                for j in plus_one_query_select:
+                    if (j, col) in RELATIONSHIP_SET:
+                        return True
+            return False
+
     def matches(self, query: LogRecord):
         # bucket cannot be empty
         if not self.entries:
             return False
 
-        base = self.entries[0].sql.replace("\n", " ")
+        # the base is the query LAST added to the bucket
+        base = self.entries[-1].sql.replace("\n", " ")
         current_query = query.sql.replace("\n", " ")
 
+        # CASE 1: only the +1 query is in the bucket
+        if len(self.entries) == 1:
+            # check that base has a Primary Key of some table or * in the select statement
+            matches = self.schema_match(base, current_query)
+            return matches
+
+        # CASE 2:
+        # after we have found the +1 query and the first of the n queries
         clauses_to_compare_for_exact_match = [
             "SELECT",
         ]
@@ -54,7 +107,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
                         and parts[0][0] == parts[1][0]
                     ):
                         return True
-                    
+
         return False
 
 
