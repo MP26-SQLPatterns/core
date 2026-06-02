@@ -1,3 +1,4 @@
+import duckdb
 import logging
 import sys
 from collections import defaultdict
@@ -30,6 +31,13 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 def main():
     setup_logging(logging.INFO)
 
+    db_connection = duckdb.connect()
+    db_connection.execute("INSTALL tpch")
+    db_connection.execute("LOAD tpch")
+
+    # Generate data at scale factor 1 (~1GB)
+    db_connection.execute("CALL dbgen(sf=0.01)")
+
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 
@@ -47,6 +55,11 @@ def main():
     query_stream = get_query_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for query in query_stream:
+        try:
+            result = db_connection.execute(query.sql).fetchall()
+            print(result)
+        except duckdb.Error as e:
+            print(f"[{query.idx}] failed: {e}")
         events = detector_orchestrator.handle_query(query)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
