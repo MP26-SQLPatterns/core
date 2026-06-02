@@ -1,3 +1,4 @@
+from abc import abstractmethod
 import re
 from collections import defaultdict
 
@@ -82,13 +83,9 @@ class Bucket:
     def __init__(self) -> None:
         self.entries = []
 
-    def matches(query):
-        pass
-
-
-TRIGGER = 4
-STALE = 10_000
-
+    @abstractmethod
+    def matches(query) -> bool:
+        raise NotImplementedError
 
 class SimpleDetector(Detector):
     def __init__(self):
@@ -102,22 +99,23 @@ class SimpleDetector(Detector):
     # subclasses must define these
     BUCKET_CLASS = None
     PATTERN_TYPE = None
+    MINIMUM_PATTERN_LEN = None
+
+    TIME_TO_DECAY = 10000
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
         matched_bucket = None
 
-        for b in list(self.buckets):
-            if b.entries[-1].timestamp < log_record.timestamp - STALE:
-                if len(b.entries) >= TRIGGER:
-                    events.append(
-                        PatternEndEvent(
-                            type=self.PATTERN_TYPE,
-                            records=b.entries,
-                        )
-                    )
-                self.buckets.remove(b)
-                continue
+      for b in list(self.buckets):
+          if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
+              if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                  events.append(PatternEndEvent(
+                      type=self.PATTERN_TYPE,
+                      records=b.entries,
+                  ))
+              self.buckets.remove(b)
+              continue
 
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
@@ -136,13 +134,11 @@ class SimpleDetector(Detector):
     def clean_up(self) -> list[PatternEvent]:
         events = []
         for b in list(self.buckets):
-            if len(b.entries) >= TRIGGER:
-                events.append(
-                    PatternEndEvent(
-                        type=self.PATTERN_TYPE,
-                        records=b.entries,
-                    )
-                )
+            if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                events.append(PatternEndEvent(
+                    type=self.PATTERN_TYPE,
+                    records=b.entries,
+                ))
         return events
 
 

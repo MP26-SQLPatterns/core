@@ -10,10 +10,6 @@ from core.models import (
     PatternEndEvent,
 )
 
-TRIGGER = 3
-STALE = 10_000
-
-
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__()
@@ -65,3 +61,4 @@ class LoopToJoinBucket(simple_detector.Bucket):
 class LoopToJoinDetector(SimpleDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
+    MINIMUM_PATTERN_LEN = 3
