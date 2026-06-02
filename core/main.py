@@ -7,7 +7,15 @@ from core.check.claude_checker import ClaudeGroundTruthChecker
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
-from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import NotMergingProjectionPredicatesDetector
+from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
+    NotMergingProjectionPredicatesDetector,
+)
+from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
+    NotMergingSelectionPredicatesDetector,
+)
+from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
+    NotMergingSelectionPredicatesDetector,
+)
 from core.inform.informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
@@ -15,7 +23,7 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
-INCLUDE_LOOKALIKES = True
+INCLUDE_LOOKALIKES = False
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -29,13 +37,13 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 
 def main():
     setup_logging(logging.INFO)
-
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors

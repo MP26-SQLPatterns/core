@@ -124,15 +124,8 @@ class SimpleDetector(Detector):
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
 
-        if (
-            matched_bucket is not None
-           # and log_record.idx - matched_bucket.entries[-1].idx < self.SPACE_TO_DECAY
-        ):
-            # in the MSP Pattern, we need to update the base for handling date ranges, and in the ltj pattern, we also want to look at the last added bucket and not always the +1 query
-            if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:
-                matched_bucket.entries.insert(0, log_record)
-            else:
-                matched_bucket.entries.append(log_record)
+        if matched_bucket is not None:
+            matched_bucket.entries.append(log_record)
         else:
             self.buckets.add(self.BUCKET_CLASS(log_record))
 
