@@ -229,13 +229,19 @@ class ClaudeGroundTruthChecker:
         output_dir: str = ".",
         pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
-        checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
+        checked_pattern_types = (
+            set(PatternType) if pattern_types is None else pattern_types
+        )
         end_events = [
-            e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types
+            e
+            for e in pattern_events
+            if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types
         ]
 
         # --- Detection-side results ---
-        detection_results: list[DetectionMatchResult] = [self._match_detection(e) for e in end_events]
+        detection_results: list[DetectionMatchResult] = [
+            self._match_detection(e) for e in end_events
+        ]
 
         # Collect correctly matched indices by pattern type so detections for one
         # pattern cannot improve recall for another pattern.
@@ -299,13 +305,15 @@ class ClaudeGroundTruthChecker:
 
         prec_denom = total_tp + total_fp + total_partial
         rec_denom = sum(
-            s.fully_covered + s.partially_covered + s.missed
-            for s in per_type.values()
+            s.fully_covered + s.partially_covered + s.missed for s in per_type.values()
         )
         overall_precision = total_precision_credit / prec_denom if prec_denom else None
         overall_recall = total_recall_credit / rec_denom if rec_denom else None
         overall_f1 = (
-            2 * overall_precision * overall_recall / (overall_precision + overall_recall)
+            2
+            * overall_precision
+            * overall_recall
+            / (overall_precision + overall_recall)
             if overall_precision and overall_recall
             else None
         )
@@ -343,7 +351,9 @@ class ClaudeGroundTruthChecker:
         thick = "═" * 72
 
         logger.info(thick)
-        logger.info(f"  GROUND TRUTH REPORT  │  {report.run_label}  │  {report.timestamp}")
+        logger.info(
+            f"  GROUND TRUTH REPORT  │  {report.run_label}  │  {report.timestamp}"
+        )
         logger.info(thick)
 
         # ── Per-type table ────────────────────────────────────────────────────
@@ -438,7 +448,9 @@ class ClaudeGroundTruthChecker:
 
         if partial_gt:
             logger.debug("")
-            logger.debug(f"  Partially covered ground truth instances ({len(partial_gt)})")
+            logger.debug(
+                f"  Partially covered ground truth instances ({len(partial_gt)})"
+            )
             logger.debug(sep)
             for gr in partial_gt:
                 inst = gr.instance
@@ -456,7 +468,9 @@ class ClaudeGroundTruthChecker:
             logger.debug(sep)
             for gr in missed_gt:
                 inst = gr.instance
-                logger.debug(f"  [{inst.pattern_type}]  burst={inst.burst_id}  entries={len(inst.entry_indices)}")
+                logger.debug(
+                    f"  [{inst.pattern_type}]  burst={inst.burst_id}  entries={len(inst.entry_indices)}"
+                )
 
         logger.debug("")
         logger.info(thick)
@@ -507,7 +521,11 @@ class ClaudeGroundTruthChecker:
             "detection_results": [
                 {
                     "detected_type": dr.detected_type.value,
-                    "verdict": ("TP" if dr.is_true_positive else "FP" if dr.is_false_positive else "partial"),
+                    "verdict": (
+                        "TP"
+                        if dr.is_true_positive
+                        else "FP" if dr.is_false_positive else "partial"
+                    ),
                     "total": len(dr.detected_indices),
                     "matching": len(dr.matching_indices),
                     "wrong_type": len(dr.wrong_type_indices),
@@ -521,7 +539,11 @@ class ClaudeGroundTruthChecker:
                 {
                     "pattern_type": gr.instance.pattern_type,
                     "burst_id": gr.instance.burst_id,
-                    "verdict": ("TP" if gr.is_true_positive else "FN" if gr.is_false_negative else "partial"),
+                    "verdict": (
+                        "TP"
+                        if gr.is_true_positive
+                        else "FN" if gr.is_false_negative else "partial"
+                    ),
                     "gt_size": len(gr.instance.entry_indices),
                     "detected_count": len(gr.detected_indices),
                     "missed_count": len(gr.missed_indices),

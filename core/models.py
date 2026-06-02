@@ -49,7 +49,10 @@ class LogRecord:
     @classmethod
     def from_workload_entry(cls, workload_entry: WorkloadEntry) -> LogRecord:
         return cls(
-            idx=workload_entry.idx, user_id=workload_entry.user_id, sql=workload_entry.sql, timestamp=workload_entry.ts
+            idx=workload_entry.idx,
+            user_id=workload_entry.user_id,
+            sql=workload_entry.sql,
+            timestamp=workload_entry.ts,
         )
 
 

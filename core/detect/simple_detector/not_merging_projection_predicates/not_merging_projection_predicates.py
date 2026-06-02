@@ -10,12 +10,13 @@ from core.models import (
 
 """Not merging projection predicates searches for queries that have the different arguments in the SELECT clause but are otherwise the same."""
 
+
 class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__(initial_entry)
 
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: LogRecord) -> bool:
         # bucket cannot be empty
         if not self.entries:
             return False
@@ -44,10 +45,10 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
 
         if len(differences) >= 1:
             return True
-        
+        return False
+
 
 class NotMergingProjectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
     MINIMUM_PATTERN_LEN = 3
-

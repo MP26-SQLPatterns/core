@@ -17,6 +17,7 @@ RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
 }
 
 
+
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
         super().__init__(initial_entry)

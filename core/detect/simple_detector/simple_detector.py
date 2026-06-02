@@ -85,7 +85,7 @@ class Bucket:
         self.last_updated = first_entry.timestamp
 
     @abstractmethod
-    def matches(query) -> bool:
+    def matches(self, query) -> bool:
         raise NotImplementedError
 
     def add(self, record):
