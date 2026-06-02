@@ -92,10 +92,12 @@ class PatternTypeStats:
     true_positives: int = 0
     false_positives: int = 0
     partial_detections: int = 0
+    precision_credit: float = 0.0
     # Recall side (ground-truth-instance-level)
     fully_covered: int = 0  # TP on recall side
     partially_covered: int = 0  # partial on recall side
     missed: int = 0  # FN
+    recall_credit: float = 0.0
     # Ground truth totals
     gt_instance_count: int = 0
     gt_entry_count: int = 0
@@ -105,15 +107,14 @@ class PatternTypeStats:
         denom = self.true_positives + self.false_positives + self.partial_detections
         if denom == 0:
             return None
-        # Partial detections count as 0.5 toward precision
-        return (self.true_positives + 0.5 * self.partial_detections) / denom
+        return self.precision_credit / denom
 
     @property
     def recall(self) -> float | None:
         denom = self.fully_covered + self.partially_covered + self.missed
         if denom == 0:
             return None
-        return (self.fully_covered + 0.5 * self.partially_covered) / denom
+        return self.recall_credit / denom
 
     @property
     def f1(self) -> float | None:
@@ -141,22 +142,30 @@ class CheckerReport:
 
 
 class ClaudeGroundTruthChecker:
-    def __init__(self, workload: Workload):
+    def __init__(self, workload: Workload, include_lookalikes: bool = False):
         self.workload = workload
+        self.include_lookalikes = include_lookalikes
         self._gt_instances: list[GroundTruthInstance] = self._build_ground_truth()
+
+    def _effective_pattern(self, entry: WorkloadEntry) -> PatternType | None:
+        pattern = entry.pattern
+        if pattern is None and self.include_lookalikes:
+            pattern = entry.lookalike_for
+        return PatternType(pattern) if pattern is not None else None
 
     # ── Ground truth reconstruction ──────────────────────────────────────────
 
     def _build_ground_truth(self) -> list[GroundTruthInstance]:
         """
         Group annotated entries by (pattern_type, burst_id).
-        Entries with pattern=None are clean queries and are excluded.
+        Lookalikes can optionally be treated as instances of the pattern they imitate.
         """
         groups: dict[tuple[PatternType, int], list[int]] = defaultdict(list)
         for entry in self.workload.entries:
-            if entry.pattern is None:
+            pattern = self._effective_pattern(entry)
+            if pattern is None:
                 continue
-            key = (entry.pattern, entry.burst_id)
+            key = (pattern, entry.burst_id)
             groups[key].append(entry.idx)
 
         return [
@@ -176,9 +185,10 @@ class ClaudeGroundTruthChecker:
 
         for record in end_event.records:
             entry: WorkloadEntry = self.workload.entries[record.idx]
-            if entry.pattern is None:
+            pattern = self._effective_pattern(entry)
+            if pattern is None:
                 clean.append(record.idx)
-            elif entry.pattern == end_event.type:
+            elif pattern == end_event.type:
                 matching.append(record.idx)
                 if entry.burst_id is not None:
                     overlapping_bursts.add(entry.burst_id)
@@ -217,25 +227,34 @@ class ClaudeGroundTruthChecker:
         pattern_events: list[PatternEvent],
         run_label: str = "run",
         output_dir: str = ".",
+        pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
-        end_events = [e for e in pattern_events if isinstance(e, PatternEndEvent)]
+        checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
+        end_events = [
+            e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types
+        ]
 
         # --- Detection-side results ---
         detection_results: list[DetectionMatchResult] = [self._match_detection(e) for e in end_events]
 
-        # Collect all indices that were matched correctly (TP hits for recall)
-        correctly_detected_indices: set[int] = set()
+        # Collect correctly matched indices by pattern type so detections for one
+        # pattern cannot improve recall for another pattern.
+        correctly_detected_indices: dict[PatternType, set[int]] = defaultdict(set)
         for dr in detection_results:
-            correctly_detected_indices.update(dr.matching_indices)
+            correctly_detected_indices[dr.detected_type].update(dr.matching_indices)
 
         # --- Ground-truth-side results ---
         gt_results: list[GroundTruthMatchResult] = [
-            self._match_ground_truth(gt, correctly_detected_indices) for gt in self._gt_instances
+            self._match_ground_truth(gt, correctly_detected_indices[gt.pattern_type])
+            for gt in self._gt_instances
+            if gt.pattern_type in checked_pattern_types
         ]
 
         # --- Per-type aggregation ---
         per_type: dict[str, PatternTypeStats] = {}
         for pt in PatternType:
+            if pt not in checked_pattern_types:
+                continue
             stats = PatternTypeStats(pattern_type=pt.value)
             # Ground truth totals
             for gt in self._gt_instances:
@@ -246,6 +265,9 @@ class ClaudeGroundTruthChecker:
             for dr in detection_results:
                 if dr.detected_type != pt:
                     continue
+                detected_size = len(dr.detected_indices)
+                if detected_size:
+                    stats.precision_credit += len(dr.matching_indices) / detected_size
                 if dr.is_true_positive:
                     stats.true_positives += 1
                 elif dr.is_false_positive:
@@ -256,6 +278,9 @@ class ClaudeGroundTruthChecker:
             for gr in gt_results:
                 if gr.instance.pattern_type != pt:
                     continue
+                gt_size = len(gr.instance.entry_indices)
+                if gt_size:
+                    stats.recall_credit += len(gr.detected_indices) / gt_size
                 if gr.is_true_positive:
                     stats.fully_covered += 1
                 elif gr.is_false_negative:
@@ -269,14 +294,16 @@ class ClaudeGroundTruthChecker:
         total_tp = sum(s.true_positives for s in per_type.values())
         total_fp = sum(s.false_positives for s in per_type.values())
         total_partial = sum(s.partial_detections for s in per_type.values())
-        total_covered = sum(s.fully_covered for s in per_type.values())
-        total_partial_cov = sum(s.partially_covered for s in per_type.values())
-        total_missed = sum(s.missed for s in per_type.values())
+        total_precision_credit = sum(s.precision_credit for s in per_type.values())
+        total_recall_credit = sum(s.recall_credit for s in per_type.values())
 
         prec_denom = total_tp + total_fp + total_partial
-        rec_denom = total_covered + total_partial_cov + total_missed
-        overall_precision = (total_tp + 0.5 * total_partial) / prec_denom if prec_denom else None
-        overall_recall = (total_covered + 0.5 * total_partial_cov) / rec_denom if rec_denom else None
+        rec_denom = sum(
+            s.fully_covered + s.partially_covered + s.missed
+            for s in per_type.values()
+        )
+        overall_precision = total_precision_credit / prec_denom if prec_denom else None
+        overall_recall = total_recall_credit / rec_denom if rec_denom else None
         overall_f1 = (
             2 * overall_precision * overall_recall / (overall_precision + overall_recall)
             if overall_precision and overall_recall
@@ -331,6 +358,8 @@ class ClaudeGroundTruthChecker:
         logger.info(sep)
 
         for pt in PatternType:
+            if pt.value not in report.per_type:
+                continue
             s = report.per_type[pt.value]
             logger.info(
                 f"  {pt.value:<6}  "
@@ -362,6 +391,8 @@ class ClaudeGroundTruthChecker:
         logger.info("  Visual overview")
         logger.info(sep)
         for pt in PatternType:
+            if pt.value not in report.per_type:
+                continue
             s = report.per_type[pt.value]
             logger.info(
                 f"  {pt.value:<6}  P {self._bar(s.precision)}  R {self._bar(s.recall)}  F1 {self._fmt_pct(s.f1)}"
@@ -463,9 +494,11 @@ class ClaudeGroundTruthChecker:
                     "true_positives": v.true_positives,
                     "false_positives": v.false_positives,
                     "partial_detections": v.partial_detections,
+                    "precision_credit": v.precision_credit,
                     "fully_covered_gt": v.fully_covered,
                     "partially_covered_gt": v.partially_covered,
                     "missed_gt": v.missed,
+                    "recall_credit": v.recall_credit,
                     "gt_instance_count": v.gt_instance_count,
                     "gt_entry_count": v.gt_entry_count,
                 }

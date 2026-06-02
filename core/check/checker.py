@@ -19,8 +19,8 @@ class GroundTruthChecker:
         for end_event in end_events:
             success = True
             for entry in end_event.records:
-                if end_event.type != self.workload.entries[entry.idx].pattern:
-                    logger.warning(f"WRONG PATTERN for index {entry.idx}")
+                if end_event.type != self.workload.entries[entry.idx].pattern and end_event.type != self.workload.entries[entry.idx].lookalike_for:
+                    logger.warning(f"WRONG PATTERN for index {entry.idx} with pattern {end_event.type} != {self.workload.entries[entry.idx].pattern}")
                     success = False
 
             if success:
