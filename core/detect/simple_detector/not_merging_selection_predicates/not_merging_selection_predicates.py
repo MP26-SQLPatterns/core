@@ -176,7 +176,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         if not self.entries:
             return False
 
-        base = remove_newlines(self.entries[0].sql)
+        base = remove_newlines(self.entries[-1].sql)
         current_query = remove_newlines(query.sql)
 
         clauses_to_compare_for_exact_match = [
