@@ -1,6 +1,8 @@
 from abc import abstractmethod
+from dataclasses import field
 import re
 from collections import defaultdict, OrderedDict
+from uuid import uuid4
 
 from core.detect.detector import Detector
 from core.models import (
@@ -13,7 +15,9 @@ from core.models import (
 
 #### REGEX ####
 
-CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+CLAUSE_BOUNDARY = (
+    r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+)
 
 SELECT_REGEX = re.compile(
     r"\bSELECT\b\s*(?P<select>.*?)(?=\bFROM\b)",
@@ -80,9 +84,10 @@ CLAUSE_CONFIG = {
 
 
 class Bucket:
-    def __init__(self, first_entry) -> None:
-        self.entries = [first_entry]
-        self.last_updated = first_entry.timestamp
+    def __init__(self, id=field(default_factory=lambda: str(uuid4()))) -> None:
+        self.entries = []
+        self.last_updated = 0
+        self.id = id
 
     @abstractmethod
     def matches(self, query) -> bool:
@@ -94,20 +99,23 @@ class Bucket:
 
 
 class SimpleDetector(Detector):
-    def __init__(self):
+    def __init__(self, incomplete_knowledge=True):
         super().__init__()
-        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
-            list[LogRecord]
-        )
+        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
         self.buckets = OrderedDict()
+        self.incomplete_knowledge = incomplete_knowledge
 
     # subclasses must define these
     BUCKET_CLASS = None
     PATTERN_TYPE = None
     MINIMUM_PATTERN_LEN = None
+    DETECTION_THRESHOLD = None
+    TARGET_THRESHOLD = None
 
     # SPACE_TO_DECAY = 4
     TIME_TO_DECAY = 100000
+
+    started_buckets = set()
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
@@ -117,14 +125,27 @@ class SimpleDetector(Detector):
         # bucket decay
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
-            if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
-                if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+            # send events
+            if self.incomplete_knowledge:
+                if len(b.entries) >= self.DETECTION_THRESHOLD and not b in self.started_buckets:
+                    self.started_buckets.add(b.id)
                     events.append(
-                        PatternEndEvent(
+                        PatternStartEvent(
+                            id=b.id,
                             type=self.PATTERN_TYPE,
                             records=b.entries,
                         )
                     )
+            elif b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
+                if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                    events.append(
+                        PatternEndEvent(
+                            id=b.id,
+                            type=self.PATTERN_TYPE,
+                            records=b.entries,
+                        )
+                    )
+                self.started_buckets.remove(b)
                 del self.buckets[key]
             else:
                 break  # stop early
@@ -162,6 +183,7 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                self.started_buckets.add(b.id)
                 events.append(
                     PatternEndEvent(
                         type=self.PATTERN_TYPE,

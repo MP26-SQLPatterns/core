@@ -12,9 +12,7 @@ class GroundTruthChecker:
         self.workload = workload
 
     def check(self, pattern_events: list[PatternEvent]):
-        end_events = list(
-            filter(lambda e: isinstance(e, PatternEndEvent), pattern_events)
-        )
+        end_events = list(filter(lambda e: isinstance(e, PatternEndEvent), pattern_events))
 
         successful_patterns = 0
 
@@ -34,6 +32,4 @@ class GroundTruthChecker:
                 successful_patterns += 1
 
         logger.info("---")
-        logger.info(
-            f"Number of successful patterns: {successful_patterns}/{len(end_events)}"
-        )
+        logger.info(f"Number of successful patterns: {successful_patterns}/{len(end_events)}")

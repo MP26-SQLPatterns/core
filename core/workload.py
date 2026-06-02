@@ -16,10 +16,7 @@ def load_workload(path: Path) -> Workload:
         workload = [json.loads(line) for line in fp]
 
     manifest = Manifest(**manifest)
-    entries = [
-        WorkloadEntry(idx=idx, **workload_entry)
-        for idx, workload_entry in enumerate(workload)
-    ]
+    entries = [WorkloadEntry(idx=idx, **workload_entry) for idx, workload_entry in enumerate(workload)]
     return Workload(manifest=manifest, entries=entries)
 
 

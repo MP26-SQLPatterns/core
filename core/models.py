@@ -1,7 +1,8 @@
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+from uuid import uuid4
 
 
 @dataclass
@@ -64,6 +65,7 @@ class PatternType(StrEnum):
 
 @dataclass
 class PatternEvent(ABC):
+    id: str
     type: PatternType
     records: list[LogRecord]
 
