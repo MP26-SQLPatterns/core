@@ -41,8 +41,8 @@ def main():
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    # detector_orchestrator.load_detector(LoopToJoinDetector())
+    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE

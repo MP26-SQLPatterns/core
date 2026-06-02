@@ -87,6 +87,7 @@ class Bucket:
     def matches(query) -> bool:
         raise NotImplementedError
 
+
 class SimpleDetector(Detector):
     def __init__(self):
         super().__init__()
@@ -107,15 +108,17 @@ class SimpleDetector(Detector):
         events = []
         matched_bucket = None
 
-      for b in list(self.buckets):
-          if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
-              if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                  events.append(PatternEndEvent(
-                      type=self.PATTERN_TYPE,
-                      records=b.entries,
-                  ))
-              self.buckets.remove(b)
-              continue
+        for b in list(self.buckets):
+            if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
+                if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                    events.append(
+                        PatternEndEvent(
+                            type=self.PATTERN_TYPE,
+                            records=b.entries,
+                        )
+                    )
+                self.buckets.remove(b)
+                continue
 
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
@@ -135,10 +138,12 @@ class SimpleDetector(Detector):
         events = []
         for b in list(self.buckets):
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(PatternEndEvent(
-                    type=self.PATTERN_TYPE,
-                    records=b.entries,
-                ))
+                events.append(
+                    PatternEndEvent(
+                        type=self.PATTERN_TYPE,
+                        records=b.entries,
+                    )
+                )
         return events
 
 
