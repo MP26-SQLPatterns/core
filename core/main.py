@@ -35,7 +35,7 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors
