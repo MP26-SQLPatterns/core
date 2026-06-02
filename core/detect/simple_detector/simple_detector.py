@@ -102,7 +102,7 @@ class SimpleDetector(Detector):
     PATTERN_TYPE = None
     MINIMUM_PATTERN_LEN = None
 
-    SPACE_TO_DECAY = 4
+    # SPACE_TO_DECAY = 4
     TIME_TO_DECAY = 1000000
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
@@ -126,7 +126,7 @@ class SimpleDetector(Detector):
 
         if (
             matched_bucket is not None
-            and log_record.idx - matched_bucket.entries[-1].idx < self.SPACE_TO_DECAY
+           # and log_record.idx - matched_bucket.entries[-1].idx < self.SPACE_TO_DECAY
         ):
             # in the MSP Pattern, we need to update the base for handling date ranges, and in the ltj pattern, we also want to look at the last added bucket and not always the +1 query
             if self.PATTERN_TYPE == PatternType.NotMergingSelectionPredicates:

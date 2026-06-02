@@ -188,7 +188,7 @@ RELATIONSHIPS: List[Relationship] = [
     Relationship("s_nationkey", "n_nationkey"),
     Relationship("c_nationkey", "n_nationkey"),
     Relationship("ps_partkey", "p_partkey"),
-    Relationship("ps_suppkey", "supplier.s_suppkey"),
+    Relationship("ps_suppkey", "s_suppkey"),
     Relationship("o_custkey", "c_custkey"),
     Relationship("l_orderkey", "o_orderkey"),
     Relationship("l_partkey", "p_partkey"),
