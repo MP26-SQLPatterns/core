@@ -103,7 +103,7 @@ class SimpleDetector(Detector):
     MINIMUM_PATTERN_LEN = None
 
     # SPACE_TO_DECAY = 4
-    TIME_TO_DECAY = 1000000
+    TIME_TO_DECAY = 100000
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
