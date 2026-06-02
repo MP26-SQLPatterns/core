@@ -20,6 +20,6 @@ def load_workload(path: Path) -> Workload:
     return Workload(manifest=manifest, entries=entries)
 
 
-def get_log_stream(workload: Workload) -> Iterator[Query]:
+def get_query_stream(workload: Workload) -> Iterator[Query]:
     for workload_entry in workload.entries:
         yield Query.from_workload_entry(workload_entry)

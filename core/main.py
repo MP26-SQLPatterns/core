@@ -11,7 +11,7 @@ from core.detect.simple_detector.not_merging_projection_predicates.not_merging_p
 from core.inform.informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
-from core.workload import get_log_stream
+from core.workload import get_query_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
@@ -44,10 +44,10 @@ def main():
 
     informer = StdOutInformer()
 
-    log_stream = get_log_stream(workload)
+    query_stream = get_query_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
-    for log_record in log_stream:
-        events = detector_orchestrator.handle_query(log_record)
+    for query in query_stream:
+        events = detector_orchestrator.handle_query(query)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
             current_events.extend(detector_events)
