@@ -19,8 +19,8 @@ RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
 
 
 class LoopToJoinBucket(simple_detector.Bucket):
-    def __init__(self, initial_entry) -> None:
-        super().__init__(initial_entry)
+    def __init__(self) -> None:
+        super().__init__()
 
     def schema_match(
         self, plus_one_query: str, first_loop_query_candidate: str
@@ -65,7 +65,8 @@ class LoopToJoinBucket(simple_detector.Bucket):
     def matches(self, query: LogRecord):
         # bucket cannot be empty
         if not self.entries:
-            return False
+            self.entries.append(query)
+            return True
 
         # the base is the query LAST added to the bucket
         base = self.entries[-1].sql.replace("\n", " ")

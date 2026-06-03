@@ -84,7 +84,7 @@ CLAUSE_CONFIG = {
 
 
 class Bucket:
-    def __init__(self, id=field(default_factory=lambda: str(uuid4()))) -> None:
+    def __init__(self, id=str(uuid4())) -> None:
         self.entries = []
         self.last_updated = 0
         self.id = id
@@ -127,7 +127,7 @@ class SimpleDetector(Detector):
             b = self.buckets[key]
             # send events
             if self.incomplete_knowledge:
-                if len(b.entries) >= self.DETECTION_THRESHOLD and not b in self.started_buckets:
+                if len(b.entries) >= self.DETECTION_THRESHOLD and not b.id in self.started_buckets:
                     self.started_buckets.add(b.id)
                     events.append(
                         PatternStartEvent(
@@ -136,7 +136,7 @@ class SimpleDetector(Detector):
                             records=b.entries,
                         )
                     )
-            elif b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
+            if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
                 if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                     events.append(
                         PatternEndEvent(
@@ -145,7 +145,10 @@ class SimpleDetector(Detector):
                             records=b.entries,
                         )
                     )
-                self.started_buckets.remove(b)
+                try:
+                    self.started_buckets.remove(b.id)
+                except:
+                    pass
                 del self.buckets[key]
             else:
                 break  # stop early
@@ -170,7 +173,9 @@ class SimpleDetector(Detector):
 
         # no matching bucket was found; create a new one
         else:
-            bucket = self.BUCKET_CLASS(log_record)
+            bucket = self.BUCKET_CLASS()
+            if bucket.matches(log_record):
+                bucket = bucket
             key = id(bucket)
             self.buckets[key] = bucket
             self.buckets.move_to_end(
@@ -183,9 +188,9 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                self.started_buckets.add(b.id)
                 events.append(
                     PatternEndEvent(
+                        id=b.id,
                         type=self.PATTERN_TYPE,
                         records=b.entries,
                     )

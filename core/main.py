@@ -47,7 +47,7 @@ def main():
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
+       detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     informer = StdOutInformer()

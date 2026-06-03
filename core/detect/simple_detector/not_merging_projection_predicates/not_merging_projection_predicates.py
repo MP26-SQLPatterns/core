@@ -12,14 +12,14 @@ from core.models import (
 
 
 class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
-    def __init__(self, initial_entry) -> None:
-        super().__init__(initial_entry)
-
+    def __init__(self) -> None:
+        super().__init__()
 
     def matches(self, query: LogRecord) -> bool:
         # bucket cannot be empty
         if not self.entries:
-            return False
+            self.entries.append(query)
+            return True
 
         base = self.entries[0].sql
         current_query = query.sql
@@ -52,3 +52,6 @@ class NotMergingProjectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
     MINIMUM_PATTERN_LEN = 3
+
+    DETECTION_THRESHOLD = 5
+    TARGET_THRESHOLD = 20
