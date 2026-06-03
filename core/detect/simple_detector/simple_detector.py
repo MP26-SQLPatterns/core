@@ -1,6 +1,6 @@
 from abc import abstractmethod
 import re
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
 
 from core.detect.detector import Detector
 from core.models import (
@@ -80,12 +80,17 @@ CLAUSE_CONFIG = {
 
 
 class Bucket:
-    def __init__(self) -> None:
-        self.entries = []
+    def __init__(self, first_entry) -> None:
+        self.entries = [first_entry]
+        self.last_updated = first_entry.timestamp
 
     @abstractmethod
     def matches(query) -> bool:
         raise NotImplementedError
+
+    def add(self, record):
+        self.entries.append(record)
+        self.last_updated = record.timestamp
 
 
 class SimpleDetector(Detector):
@@ -95,7 +100,7 @@ class SimpleDetector(Detector):
         self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
             list[LogRecord]
         )
-        self.buckets = set()
+        self.buckets = OrderedDict()
 
     # subclasses must define these
     BUCKET_CLASS = None
@@ -108,9 +113,12 @@ class SimpleDetector(Detector):
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
         matched_bucket = None
+        matched_key = None
 
-        for b in list(self.buckets):
-            if b.entries[-1].timestamp < log_record.timestamp - self.TIME_TO_DECAY:
+        # bucket decay
+        for key in reversed(list(self.buckets)):
+            b = self.buckets[key]
+            if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
                 if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                     events.append(
                         PatternEndEvent(
@@ -118,22 +126,38 @@ class SimpleDetector(Detector):
                             records=b.entries,
                         )
                     )
-                self.buckets.remove(b)
-                continue
+                del self.buckets[key]
+            else:
+                break  # stop early
 
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
 
-        if matched_bucket is not None:
-            matched_bucket.entries.append(log_record)
+        # match: most recently changed buckets first
+        for key, b in self.buckets.items():
+            if b.matches(log_record):
+                matched_key = key
+                break
+
+        # update buckets
+        if matched_key is not None:
+            bucket = self.buckets[matched_key]
+            bucket.add(log_record)
+            # move bucket to front
+            self.buckets.move_to_end(matched_key, last=False)
+
+        # no matching bucket was found; create a new one
         else:
-            self.buckets.add(self.BUCKET_CLASS(log_record))
+            bucket = self.BUCKET_CLASS(log_record)
+            key = id(bucket)
+            self.buckets[key] = bucket
+            self.buckets.move_to_end(key, last=False)
 
         return events
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
-        for b in list(self.buckets):
+        for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                 events.append(
                     PatternEndEvent(
