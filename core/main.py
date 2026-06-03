@@ -23,7 +23,7 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
-INCLUDE_LOOKALIKES = False
+INCLUDE_LOOKALIKES = True
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -41,9 +41,9 @@ def main():
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    # detector_orchestrator.load_detector(LoopToJoinDetector())
+    detector_orchestrator.load_detector(LoopToJoinDetector())
     # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
+    # detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors

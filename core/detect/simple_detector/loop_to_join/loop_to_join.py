@@ -54,7 +54,10 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
                 # check if any combination of these columns from base and candidate are in RELATIONSHIPS
                 for j in plus_one_query_select:
-                    if (j, col) in RELATIONSHIP_SET:
+                    if (j, col) in RELATIONSHIP_SET and not (
+                        col,
+                        value,
+                    ) in RELATIONSHIP_SET:
                         return True
             return False
 
