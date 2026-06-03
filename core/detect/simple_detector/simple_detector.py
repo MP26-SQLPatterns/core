@@ -96,7 +96,6 @@ class Bucket:
 class SimpleDetector(Detector):
     def __init__(self):
         super().__init__()
-        # TODO: find / write (lru) data structure to find queries efficiently
         self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
             list[LogRecord]
         )
@@ -133,7 +132,7 @@ class SimpleDetector(Detector):
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
 
-        # match: most recently changed buckets first
+        # match: read from front to back. the more recently changed buckets are in the front
         for key, b in self.buckets.items():
             if b.matches(log_record):
                 matched_key = key
@@ -144,14 +143,18 @@ class SimpleDetector(Detector):
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
             # move bucket to front
-            self.buckets.move_to_end(matched_key, last=False)
+            self.buckets.move_to_end(
+                matched_key, last=False
+            )  # last=False moves matched key to the front
 
         # no matching bucket was found; create a new one
         else:
             bucket = self.BUCKET_CLASS(log_record)
             key = id(bucket)
             self.buckets[key] = bucket
-            self.buckets.move_to_end(key, last=False)
+            self.buckets.move_to_end(
+                key, last=False
+            )  # last=False moves matched key to the front
 
         return events
 
