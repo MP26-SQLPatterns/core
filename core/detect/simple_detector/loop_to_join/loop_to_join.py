@@ -12,34 +12,25 @@ from core.models import (
 )
 from schema.tpch import RELATIONSHIPS
 
-RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
-    (r.target, r.source) for r in RELATIONSHIPS
-}
-
+RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
 
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    def schema_match(
-        self, plus_one_query: str, first_loop_query_candidate: str
-    ) -> bool:
+    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationsships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
         tableB_FK is a foreign key for tableA_PK"""
 
-        plus_one_query_select = simple_detector.extract_clause_set(
-            plus_one_query, "SELECT"
-        )
+        plus_one_query_select = simple_detector.extract_clause_set(plus_one_query, "SELECT")
 
         if not plus_one_query_select:
             return False
 
-        first_loop_query_candidate_where = simple_detector.extract_clause_set(
-            first_loop_query_candidate, "WHERE"
-        )
+        first_loop_query_candidate_where = simple_detector.extract_clause_set(first_loop_query_candidate, "WHERE")
         if not first_loop_query_candidate_where:
             return False
         else:
@@ -112,6 +103,4 @@ class LoopToJoinDetector(SimpleDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 3
-
     DETECTION_THRESHOLD = 5
-    TARGET_THRESHOLD = 20

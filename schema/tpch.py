@@ -107,12 +107,8 @@ PARTSUPP = Table(
     name="partsupp",
     rows=800000,
     columns={
-        "ps_partkey": Column(
-            "ps_partkey", "int", primary_key=True, foreign_key="part.p_partkey"
-        ),
-        "ps_suppkey": Column(
-            "ps_suppkey", "int", primary_key=True, foreign_key="supplier.s_suppkey"
-        ),
+        "ps_partkey": Column("ps_partkey", "int", primary_key=True, foreign_key="part.p_partkey"),
+        "ps_suppkey": Column("ps_suppkey", "int", primary_key=True, foreign_key="supplier.s_suppkey"),
         "ps_availqty": Column("ps_availqty", "int"),
         "ps_supplycost": Column("ps_supplycost", "float"),
         "ps_comment": Column("ps_comment", "string"),
@@ -139,9 +135,7 @@ LINEITEM = Table(
     name="lineitem",
     rows=6000000,
     columns={
-        "l_orderkey": Column(
-            "l_orderkey", "int", primary_key=True, foreign_key="orders.o_orderkey"
-        ),
+        "l_orderkey": Column("l_orderkey", "int", primary_key=True, foreign_key="orders.o_orderkey"),
         "l_partkey": Column("l_partkey", "int", foreign_key="part.p_partkey"),
         "l_suppkey": Column("l_suppkey", "int", foreign_key="supplier.s_suppkey"),
         "l_linenumber": Column("l_linenumber", "int", primary_key=True),

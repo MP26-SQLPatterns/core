@@ -167,9 +167,7 @@ class SimpleDetector(Detector):
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
             # move bucket to front
-            self.buckets.move_to_end(
-                matched_key, last=False
-            )  # last=False moves matched key to the front
+            self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
 
         # no matching bucket was found; create a new one
         else:
@@ -178,9 +176,7 @@ class SimpleDetector(Detector):
                 bucket = bucket
             key = id(bucket)
             self.buckets[key] = bucket
-            self.buckets.move_to_end(
-                key, last=False
-            )  # last=False moves matched key to the front
+            self.buckets.move_to_end(key, last=False)  # last=False moves matched key to the front
 
         return events
 
