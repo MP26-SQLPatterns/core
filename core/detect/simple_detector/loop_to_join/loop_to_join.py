@@ -19,8 +19,7 @@ RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
-        super().__init__()
-        self.entries.append(initial_entry)
+        super().__init__(initial_entry)
 
     def schema_match(
         self, plus_one_query: str, first_loop_query_candidate: str
@@ -55,7 +54,10 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
                 # check if any combination of these columns from base and candidate are in RELATIONSHIPS
                 for j in plus_one_query_select:
-                    if (j, col) in RELATIONSHIP_SET:
+                    if (j, col) in RELATIONSHIP_SET and not (
+                        col,
+                        value,
+                    ) in RELATIONSHIP_SET:
                         return True
             return False
 

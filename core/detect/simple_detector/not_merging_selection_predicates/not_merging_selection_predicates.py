@@ -169,8 +169,7 @@ def remove_newlines(query: str) -> str:
 
 class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
-        super().__init__()
-        self.entries.append(initial_entry)
+        super().__init__(initial_entry)
 
     def matches(self, query: LogRecord):
         if not self.entries:
