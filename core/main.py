@@ -4,10 +4,10 @@ from collections import defaultdict
 from pathlib import Path
 
 from core.check.claude_checker import ClaudeGroundTruthChecker
+from core.db.mock_db import MockDB
 from core.detect.detector_orchestrator import DetectorOrchestrator
 from core.detect.detector_orchestrator import PatternEventsPerDetector
-from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
-from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import NotMergingProjectionPredicatesDetector
+from core.detect.result_detector import LoopToJoinResultDetector
 from core.inform.informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
@@ -33,13 +33,14 @@ def main():
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 
+    mock_db = MockDB(workload)
+
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    # detector_orchestrator.load_detector(LoopToJoinDetector())
+    detector_orchestrator.load_detector(LoopToJoinResultDetector())
+    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE
-        for detector in detector_orchestrator.detectors
-        if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     informer = StdOutInformer()
@@ -47,7 +48,9 @@ def main():
     query_stream = get_query_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for query in query_stream:
-        events = detector_orchestrator.handle_query(query)
+        result = mock_db.query(query.timestamp)
+
+        events = detector_orchestrator.handle_query(query, result)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
             current_events.extend(detector_events)

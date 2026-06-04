@@ -230,9 +230,7 @@ class ClaudeGroundTruthChecker:
         pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
         checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
-        end_events = [
-            e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types
-        ]
+        end_events = [e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types]
 
         # --- Detection-side results ---
         detection_results: list[DetectionMatchResult] = [self._match_detection(e) for e in end_events]
@@ -298,10 +296,7 @@ class ClaudeGroundTruthChecker:
         total_recall_credit = sum(s.recall_credit for s in per_type.values())
 
         prec_denom = total_tp + total_fp + total_partial
-        rec_denom = sum(
-            s.fully_covered + s.partially_covered + s.missed
-            for s in per_type.values()
-        )
+        rec_denom = sum(s.fully_covered + s.partially_covered + s.missed for s in per_type.values())
         overall_precision = total_precision_credit / prec_denom if prec_denom else None
         overall_recall = total_recall_credit / rec_denom if rec_denom else None
         overall_f1 = (

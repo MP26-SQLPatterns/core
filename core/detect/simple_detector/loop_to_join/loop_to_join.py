@@ -1,14 +1,10 @@
+import re
+
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
-import re
-from core.detect.detector import Detector
-from core.models import (
-    Query,
-    PatternEvent,
-    PatternStartEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import PatternType
+from core.models import Query
+
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
@@ -28,9 +24,9 @@ class LoopToJoinBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(
-                current_query, clause
-            ) != simple_detector.extract_clause_set(base, clause):
+            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
+                base, clause
+            ):
                 return False
 
         # queries must have the same number of selection predicates in the WHERE clause
@@ -41,20 +37,13 @@ class LoopToJoinBucket(simple_detector.Bucket):
             # there must be exactly one predicate that is different, therefore there are two elements that are not in both
             if len(differences) == 2:
                 parts = [
-                    re.split(
-                        r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE
-                    )
-                    for d in differences
+                    re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences
                 ]
                 # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
-                    if (
-                        parts[0][1] == "="
-                        and parts[1][1] == "="
-                        and parts[0][0] == parts[1][0]
-                    ):
+                    if parts[0][1] == "=" and parts[1][1] == "=" and parts[0][0] == parts[1][0]:
                         return True
-                    
+
         return False
 
 

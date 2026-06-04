@@ -1,19 +1,17 @@
-from abc import abstractmethod
 import re
+from abc import abstractmethod
 from collections import defaultdict
 
 from core.detect.detector import Detector
-from core.models import (
-    Query,
-    PatternEvent,
-    PatternStartEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import PatternEndEvent
+from core.models import PatternEvent
+from core.models import Query
 
 #### REGEX ####
 
-CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+CLAUSE_BOUNDARY = (
+    r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+)
 
 SELECT_REGEX = re.compile(
     r"\bSELECT\b\s*(?P<select>.*?)(?=\bFROM\b)",
@@ -21,27 +19,27 @@ SELECT_REGEX = re.compile(
 )  # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
 
 FROM_REGEX = re.compile(
-    r"\bFROM\b\s*(?P<from>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bFROM\b\s*(?P<from>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 WHERE_REGEX = re.compile(
-    r"\bWHERE\b\s+(?P<where>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bWHERE\b\s+(?P<where>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 GROUP_BY_REGEX = re.compile(
-    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 HAVING_REGEX = re.compile(
-    r"\bHAVING\b\s+(?P<having>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bHAVING\b\s+(?P<having>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
 ORDER_BY_REGEX = re.compile(
-    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?="+CLAUSE_BOUNDARY+r"|\Z)",
+    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
     flags=re.IGNORECASE | re.DOTALL,
 )
 
@@ -87,13 +85,12 @@ class Bucket:
     def matches(query) -> bool:
         raise NotImplementedError
 
+
 class SimpleDetector(Detector):
     def __init__(self):
         super().__init__()
         # TODO: find / write (lru) data structure to find queries efficiently
-        self.pattern_candidates: dict[str, list[Query]] = defaultdict(
-            list[Query]
-        )
+        self.pattern_candidates: dict[str, list[Query]] = defaultdict(list[Query])
         self.buckets = set()
 
     # subclasses must define these
@@ -103,39 +100,44 @@ class SimpleDetector(Detector):
 
     TIME_TO_DECAY = 10000
 
-    def handle_query(self, query: Query) -> list[PatternEvent]:
-      events = []
-      matched_bucket = None
+    def handle_query(self, query: Query, result: list[str] | None = None) -> list[PatternEvent]:
+        events = []
+        matched_bucket = None
 
-      for b in list(self.buckets):
-          if b.entries[-1].timestamp < query.timestamp - self.TIME_TO_DECAY:
-              if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                  events.append(PatternEndEvent(
-                      type=self.PATTERN_TYPE,
-                      queries=b.entries,
-                  ))
-              self.buckets.remove(b)
-              continue
+        for b in list(self.buckets):
+            if b.entries[-1].timestamp < query.timestamp - self.TIME_TO_DECAY:
+                if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+                    events.append(
+                        PatternEndEvent(
+                            type=self.PATTERN_TYPE,
+                            queries=b.entries,
+                        )
+                    )
+                self.buckets.remove(b)
+                continue
 
-          if matched_bucket is None and b.matches(query):
-              matched_bucket = b
+            if matched_bucket is None and b.matches(query):
+                matched_bucket = b
 
-      if matched_bucket is not None:
-          matched_bucket.entries.append(query)
-      else:
-          self.buckets.add(self.BUCKET_CLASS(query))
+        if matched_bucket is not None:
+            matched_bucket.entries.append(query)
+        else:
+            self.buckets.add(self.BUCKET_CLASS(query))
 
-      return events
+        return events
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
         for b in list(self.buckets):
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(PatternEndEvent(
-                    type=self.PATTERN_TYPE,
-                    queries=b.entries,
-                ))
+                events.append(
+                    PatternEndEvent(
+                        type=self.PATTERN_TYPE,
+                        queries=b.entries,
+                    )
+                )
         return events
+
 
 #### TOOLS ####
 

@@ -1,14 +1,10 @@
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
-
-from core.models import (
-    Query,
-    PatternEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import PatternType
+from core.models import Query
 
 """Not merging projection predicates searches for queries that have the different arguments in the SELECT clause but are otherwise the same."""
+
 
 class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self, initial_entry) -> None:
@@ -32,9 +28,9 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(
-                current_query, clause
-            ) != simple_detector.extract_clause_set(base, clause):
+            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
+                base, clause
+            ):
                 return False
 
         # queries must have different projections (not necessarily disjoint sets)
@@ -44,10 +40,9 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
 
         if len(differences) >= 1:
             return True
-        
+
 
 class NotMergingProjectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
     MINIMUM_PATTERN_LEN = 3
-

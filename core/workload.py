@@ -2,8 +2,8 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 
-from core.models import Query
 from core.models import Manifest
+from core.models import Query
 from core.models import Workload
 from core.models import WorkloadEntry
 
