@@ -110,8 +110,7 @@ class SimpleDetector(Detector):
     PATTERN_TYPE = None
     MINIMUM_PATTERN_LEN = None
     DETECTION_THRESHOLD = None
-    TARGET_THRESHOLD = None
-
+    
     # SPACE_TO_DECAY = 4
     TIME_TO_DECAY = 100000
 
@@ -126,16 +125,6 @@ class SimpleDetector(Detector):
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
             # send events
-            if self.incomplete_knowledge:
-                if len(b.entries) >= self.DETECTION_THRESHOLD and not b.id in self.started_buckets:
-                    self.started_buckets.add(b.id)
-                    events.append(
-                        PatternStartEvent(
-                            id=b.id,
-                            type=self.PATTERN_TYPE,
-                            records=b.entries,
-                        )
-                    )
             if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
                 if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                     events.append(
@@ -168,6 +157,17 @@ class SimpleDetector(Detector):
             bucket.add(log_record)
             # move bucket to front
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
+            
+            if self.incomplete_knowledge:
+                if len(bucket.entries) >= self.DETECTION_THRESHOLD and not bucket.id in self.started_buckets:
+                    self.started_buckets.add(bucket.id)
+                    events.append(
+                        PatternStartEvent(
+                            id=bucket.id,
+                            type=self.PATTERN_TYPE,
+                            records=bucket.entries,
+                        )
+                    )
 
         # no matching bucket was found; create a new one
         else:

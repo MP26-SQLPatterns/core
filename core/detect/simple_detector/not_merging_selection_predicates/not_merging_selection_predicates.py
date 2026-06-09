@@ -173,7 +173,6 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
     def matches(self, query: LogRecord):
         if not self.entries:
-            self.entries.append(query)
             return True
 
         base = remove_newlines(self.entries[-1].sql)

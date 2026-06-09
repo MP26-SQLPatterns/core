@@ -18,7 +18,6 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def matches(self, query: LogRecord) -> bool:
         # bucket cannot be empty
         if not self.entries:
-            self.entries.append(query)
             return True
 
         base = self.entries[0].sql
