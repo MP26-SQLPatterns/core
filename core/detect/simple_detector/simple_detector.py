@@ -173,10 +173,10 @@ class SimpleDetector(Detector):
         else:
             bucket = self.BUCKET_CLASS()
             if bucket.matches(log_record):
-                bucket = bucket
-            key = id(bucket)
-            self.buckets[key] = bucket
-            self.buckets.move_to_end(key, last=False)  # last=False moves matched key to the front
+                bucket.add(log_record)
+                key = id(bucket)
+                self.buckets[key] = bucket
+                self.buckets.move_to_end(key, last=False)  # last=False moves matched key to the front
 
         return events
 
