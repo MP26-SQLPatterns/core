@@ -84,10 +84,10 @@ CLAUSE_CONFIG = {
 
 
 class Bucket:
-    def __init__(self, id=str(uuid4())) -> None:
+    def __init__(self, id=None) -> None:
         self.entries = []
-        self.last_updated = 0
-        self.id = id
+        self.last_updated = None
+        self.id = id if id else str(uuid4())
 
     @abstractmethod
     def matches(self, query) -> bool:
