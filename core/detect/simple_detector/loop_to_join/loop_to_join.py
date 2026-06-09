@@ -103,4 +103,4 @@ class LoopToJoinDetector(SimpleDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 3
-    DETECTION_THRESHOLD = 5
+    SEND_START_EVENT_THRESHOLD = 5

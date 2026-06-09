@@ -109,8 +109,8 @@ class SimpleDetector(Detector):
     BUCKET_CLASS = None
     PATTERN_TYPE = None
     MINIMUM_PATTERN_LEN = None
-    DETECTION_THRESHOLD = None
-    
+    SEND_START_EVENT_THRESHOLD = None
+
     # SPACE_TO_DECAY = 4
     TIME_TO_DECAY = 100000
 
@@ -159,13 +159,13 @@ class SimpleDetector(Detector):
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
             
             if self.incomplete_knowledge:
-                if len(bucket.entries) >= self.DETECTION_THRESHOLD and not bucket.id in self.started_buckets:
+                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and not bucket.id in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
                         PatternStartEvent(
                             id=bucket.id,
                             type=self.PATTERN_TYPE,
-                            records=bucket.entries,
+                            records=bucket.entries.copy(),
                         )
                     )
 

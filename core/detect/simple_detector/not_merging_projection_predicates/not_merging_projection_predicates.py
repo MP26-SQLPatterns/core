@@ -51,4 +51,4 @@ class NotMergingProjectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
     MINIMUM_PATTERN_LEN = 3
-    DETECTION_THRESHOLD = 5
+    SEND_START_EVENT_THRESHOLD = 5

@@ -205,4 +205,4 @@ class NotMergingSelectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingSelectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
     MINIMUM_PATTERN_LEN = 4
-    DETECTION_THRESHOLD = 5
+    SEND_START_EVENT_THRESHOLD = 5
