@@ -56,7 +56,6 @@ class LoopToJoinBucket(simple_detector.Bucket):
     def matches(self, query: LogRecord):
         # bucket cannot be empty
         if not self.entries:
-            self.add(query)
             return True
 
         # the base is the query LAST added to the bucket
