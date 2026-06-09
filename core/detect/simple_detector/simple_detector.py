@@ -157,7 +157,7 @@ class SimpleDetector(Detector):
             bucket.add(log_record)
             # move bucket to front
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
-            
+
             if self.incomplete_knowledge:
                 if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and not bucket.id in self.started_buckets:
                     self.started_buckets.add(bucket.id)
