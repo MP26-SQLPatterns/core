@@ -99,11 +99,11 @@ class Bucket:
 
 
 class SimpleDetector(Detector):
-    def __init__(self, incomplete_knowledge=True):
+    def __init__(self, enable_incomplete_knowledge=False):
         super().__init__()
         self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
         self.buckets = OrderedDict()
-        self.incomplete_knowledge = incomplete_knowledge
+        self.enable_incomplete_knowledge = enable_incomplete_knowledge
 
     # subclasses must define these
     BUCKET_CLASS = None
@@ -158,7 +158,7 @@ class SimpleDetector(Detector):
             # move bucket to front
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
 
-            if self.incomplete_knowledge:
+            if self.enable_incomplete_knowledge:
                 if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and not bucket.id in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
