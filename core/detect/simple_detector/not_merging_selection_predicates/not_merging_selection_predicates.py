@@ -168,12 +168,12 @@ def remove_newlines(query: str) -> str:
 
 
 class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
-    def __init__(self, initial_entry) -> None:
-        super().__init__(initial_entry)
+    def __init__(self) -> None:
+        super().__init__()
 
     def matches(self, query: LogRecord):
         if not self.entries:
-            return False
+            return True
 
         base = remove_newlines(self.entries[-1].sql)
         current_query = remove_newlines(query.sql)
@@ -186,9 +186,9 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(
-                current_query, clause
-            ) != simple_detector.extract_clause_set(base, clause):
+            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
+                base, clause
+            ):
                 return False
 
         range_subpattern, list_subpattern, group_subpattern = False, False, False
@@ -205,3 +205,4 @@ class NotMergingSelectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingSelectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
     MINIMUM_PATTERN_LEN = 4
+    SEND_START_EVENT_THRESHOLD = 5

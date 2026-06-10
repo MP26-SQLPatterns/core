@@ -12,33 +12,25 @@ from core.models import (
 )
 from schema.tpch import RELATIONSHIPS
 
-RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
-    (r.target, r.source) for r in RELATIONSHIPS
-}
+RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
 
 
 class LoopToJoinBucket(simple_detector.Bucket):
-    def __init__(self, initial_entry) -> None:
-        super().__init__(initial_entry)
+    def __init__(self) -> None:
+        super().__init__()
 
-    def schema_match(
-        self, plus_one_query: str, first_loop_query_candidate: str
-    ) -> bool:
+    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationsships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
         tableB_FK is a foreign key for tableA_PK"""
 
-        plus_one_query_select = simple_detector.extract_clause_set(
-            plus_one_query, "SELECT"
-        )
+        plus_one_query_select = simple_detector.extract_clause_set(plus_one_query, "SELECT")
 
         if not plus_one_query_select:
             return False
 
-        first_loop_query_candidate_where = simple_detector.extract_clause_set(
-            first_loop_query_candidate, "WHERE"
-        )
+        first_loop_query_candidate_where = simple_detector.extract_clause_set(first_loop_query_candidate, "WHERE")
         if not first_loop_query_candidate_where:
             return False
         else:
@@ -64,7 +56,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
     def matches(self, query: LogRecord):
         # bucket cannot be empty
         if not self.entries:
-            return False
+            return True
 
         # the base is the query LAST added to the bucket
         base = self.entries[-1].sql.replace("\n", " ")
@@ -83,9 +75,9 @@ class LoopToJoinBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(
-                current_query, clause
-            ) != simple_detector.extract_clause_set(base, clause):
+            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
+                base, clause
+            ):
                 return False
 
         # queries must have the same number of selection predicates in the WHERE clause
@@ -96,18 +88,11 @@ class LoopToJoinBucket(simple_detector.Bucket):
             # there must be exactly one predicate that is different, therefore there are two elements that are not in both
             if len(differences) == 2:
                 parts = [
-                    re.split(
-                        r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE
-                    )
-                    for d in differences
+                    re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences
                 ]
                 # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
-                    if (
-                        parts[0][1] == "="
-                        and parts[1][1] == "="
-                        and parts[0][0] == parts[1][0]
-                    ):
+                    if parts[0][1] == "=" and parts[1][1] == "=" and parts[0][0] == parts[1][0]:
                         return True
 
         return False
@@ -117,3 +102,4 @@ class LoopToJoinDetector(SimpleDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 3
+    SEND_START_EVENT_THRESHOLD = 5

@@ -1,7 +1,8 @@
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+from uuid import uuid4
 
 
 @dataclass
@@ -49,7 +50,10 @@ class LogRecord:
     @classmethod
     def from_workload_entry(cls, workload_entry: WorkloadEntry) -> LogRecord:
         return cls(
-            idx=workload_entry.idx, user_id=workload_entry.user_id, sql=workload_entry.sql, timestamp=workload_entry.ts
+            idx=workload_entry.idx,
+            user_id=workload_entry.user_id,
+            sql=workload_entry.sql,
+            timestamp=workload_entry.ts,
         )
 
 
@@ -61,6 +65,7 @@ class PatternType(StrEnum):
 
 @dataclass
 class PatternEvent(ABC):
+    id: str
     type: PatternType
     records: list[LogRecord]
 
