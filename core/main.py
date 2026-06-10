@@ -3,15 +3,14 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import tqdm
+
 from core.check.claude_checker import ClaudeGroundTruthChecker
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
 from core.detect.simple_detector.not_merging_projection_predicates.not_merging_projection_predicates import (
     NotMergingProjectionPredicatesDetector,
-)
-from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
-    NotMergingSelectionPredicatesDetector,
 )
 from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
     NotMergingSelectionPredicatesDetector,
@@ -23,7 +22,7 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
-INCLUDE_LOOKALIKES = False
+INCLUDE_LOOKALIKES = True
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -52,7 +51,7 @@ def main():
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
-    for log_record in log_stream:
+    for log_record in tqdm.tqdm(log_stream, total=len(workload.entries)):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
