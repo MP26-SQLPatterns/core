@@ -3,8 +3,17 @@ from datetime import datetime
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
-from core.models import LogRecord
-from core.models import PatternType
+
+from core.models import (
+    LogRecord,
+    PatternDetector,
+    PatternEvent,
+    PatternType,
+    PatternEndEvent,
+)
+import re
+from datetime import datetime
+import logging
 
 # REGEX
 
@@ -166,7 +175,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: LogRecord, parsed=None):
         if not self.entries:
             return True
 
@@ -198,6 +207,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
 class NotMergingSelectionPredicatesDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingSelectionPredicatesBucket
+    PATTERN_DETECTOR = PatternDetector.NotMergingSelectionPredicates
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
     MINIMUM_PATTERN_LEN = 4
     SEND_START_EVENT_THRESHOLD = 5

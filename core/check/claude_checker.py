@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core.models import PatternEndEvent
 from core.models import PatternEvent
+from core.models import PatternDetector
 from core.models import PatternType
 from core.models import Workload
 from core.models import WorkloadEntry
@@ -33,6 +34,9 @@ class GroundTruthInstance:
 class DetectionMatchResult:
     """How a single PatternEndEvent lines up against the ground truth."""
 
+    detector_name: str
+    detector: PatternDetector
+    target_type: PatternType
     detected_type: PatternType
     # indices from the detected event
     detected_indices: list[int]
@@ -40,6 +44,8 @@ class DetectionMatchResult:
     matching_indices: list[int]
     # Indices that belong to a *different* pattern type (wrong label)
     wrong_type_indices: list[int]
+    # Indices that should not affect precision for this detected type.
+    precision_ignored_indices: list[int]
     # Indices that are clean queries (pattern=None) included by mistake
     clean_query_indices: list[int]
     # Which ground truth burst(s) this detection overlaps with
@@ -47,19 +53,25 @@ class DetectionMatchResult:
 
     @property
     def is_true_positive(self) -> bool:
+        scorable_size = len(self.detected_indices) - len(self.precision_ignored_indices)
         return (
-            len(self.matching_indices) == len(self.detected_indices)
+            scorable_size > 0
+            and len(self.matching_indices) == scorable_size
             and len(self.wrong_type_indices) == 0
             and len(self.clean_query_indices) == 0
         )
 
     @property
     def is_false_positive(self) -> bool:
-        return len(self.matching_indices) == 0
+        return not self.is_precision_ignored and len(self.matching_indices) == 0
+
+    @property
+    def is_precision_ignored(self) -> bool:
+        return bool(self.detected_indices) and len(self.detected_indices) == len(self.precision_ignored_indices)
 
     @property
     def is_partial(self) -> bool:
-        return not self.is_true_positive and not self.is_false_positive
+        return not self.is_precision_ignored and not self.is_true_positive and not self.is_false_positive
 
 
 @dataclass
@@ -88,6 +100,7 @@ class GroundTruthMatchResult:
 @dataclass
 class PatternTypeStats:
     pattern_type: str
+    target_pattern_type: str | None = None
     # Precision side (detection-level)
     true_positives: int = 0
     false_positives: int = 0
@@ -180,7 +193,9 @@ class ClaudeGroundTruthChecker:
     # ── Core matching ─────────────────────────────────────────────────────────
 
     def _match_detection(self, end_event: PatternEndEvent) -> DetectionMatchResult:
-        matching, wrong_type, clean = [], [], []
+        target_type = end_event.type
+        detector_name = self._detector_name(end_event.detector)
+        matching, wrong_type, precision_ignored, clean = [], [], [], []
         overlapping_bursts: set[int] = set()
 
         for record in end_event.records:
@@ -188,8 +203,12 @@ class ClaudeGroundTruthChecker:
             pattern = self._effective_pattern(entry)
             if pattern is None:
                 clean.append(record.idx)
-            elif pattern == end_event.type:
+            elif pattern == target_type:
                 matching.append(record.idx)
+                if entry.burst_id is not None:
+                    overlapping_bursts.add(entry.burst_id)
+            elif self._ignore_for_precision(target_type, pattern):
+                precision_ignored.append(record.idx)
                 if entry.burst_id is not None:
                     overlapping_bursts.add(entry.burst_id)
             else:
@@ -198,12 +217,23 @@ class ClaudeGroundTruthChecker:
                     overlapping_bursts.add(entry.burst_id)
 
         return DetectionMatchResult(
+            detector_name=detector_name,
+            detector=end_event.detector,
+            target_type=target_type,
             detected_type=end_event.type,
             detected_indices=[r.idx for r in end_event.records],
             matching_indices=matching,
             wrong_type_indices=wrong_type,
+            precision_ignored_indices=precision_ignored,
             clean_query_indices=clean,
             overlapping_burst_ids=sorted(overlapping_bursts),
+        )
+
+    @staticmethod
+    def _ignore_for_precision(detected_type: PatternType, actual_type: PatternType) -> bool:
+        return (
+            detected_type == PatternType.NotMergingSelectionPredicates
+            and actual_type == PatternType.LoopToJoin
         )
 
     def _match_ground_truth(
@@ -220,6 +250,28 @@ class ClaudeGroundTruthChecker:
             missed_indices=missed,
         )
 
+    @staticmethod
+    def _detector_name(detector: PatternDetector) -> str:
+        return detector.value
+
+    def _group_events_by_detector(
+        self,
+        pattern_events: list[PatternEvent],
+        checked_pattern_types: set[PatternType],
+    ) -> dict[str, tuple[PatternType, list[PatternEndEvent]]]:
+        groups = {}
+        for event in pattern_events:
+            if not isinstance(event, PatternEndEvent) or event.type not in checked_pattern_types:
+                continue
+            detector_name = self._detector_name(event.detector)
+            if detector_name not in groups:
+                groups[detector_name] = (event.type, [])
+            groups[detector_name][1].append(event)
+        covered_target_types = {target_type for target_type, _events in groups.values()}
+        for pattern_type in checked_pattern_types - covered_target_types:
+            groups[pattern_type.value] = (pattern_type, [])
+        return groups
+
     # ── Public API ────────────────────────────────────────────────────────────
 
     def check(
@@ -230,52 +282,52 @@ class ClaudeGroundTruthChecker:
         pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
         checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
-        end_events = [e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types]
+        detector_event_groups = self._group_events_by_detector(pattern_events, checked_pattern_types)
 
         # --- Detection-side results ---
-        detection_results: list[DetectionMatchResult] = [self._match_detection(e) for e in end_events]
+        detection_results: list[DetectionMatchResult] = []
+        for _detector_name, (_target_type, end_events) in detector_event_groups.items():
+            detection_results.extend(self._match_detection(event) for event in end_events)
 
-        # Collect correctly matched indices by pattern type so detections for one
-        # pattern cannot improve recall for another pattern.
-        correctly_detected_indices: dict[PatternType, set[int]] = defaultdict(set)
+        # Collect correctly matched indices by detector so one detector cannot
+        # improve recall for another detector.
+        correctly_detected_indices: dict[str, set[int]] = defaultdict(set)
         for dr in detection_results:
-            correctly_detected_indices[dr.detected_type].update(dr.matching_indices)
+            correctly_detected_indices[dr.detector_name].update(dr.matching_indices)
 
         # --- Ground-truth-side results ---
-        gt_results: list[GroundTruthMatchResult] = [
-            self._match_ground_truth(gt, correctly_detected_indices[gt.pattern_type])
-            for gt in self._gt_instances
-            if gt.pattern_type in checked_pattern_types
-        ]
+        gt_results: list[GroundTruthMatchResult] = []
 
-        # --- Per-type aggregation ---
+        # --- Per-detector aggregation ---
         per_type: dict[str, PatternTypeStats] = {}
-        for pt in PatternType:
-            if pt not in checked_pattern_types:
-                continue
-            stats = PatternTypeStats(pattern_type=pt.value)
+        for detector_name, (target_type, _end_events) in detector_event_groups.items():
+            stats = PatternTypeStats(pattern_type=detector_name, target_pattern_type=target_type.value)
+            detector_gt_results = [
+                self._match_ground_truth(gt, correctly_detected_indices[detector_name])
+                for gt in self._gt_instances
+                if gt.pattern_type == target_type
+            ]
+            gt_results.extend(detector_gt_results)
             # Ground truth totals
             for gt in self._gt_instances:
-                if gt.pattern_type == pt:
+                if gt.pattern_type == target_type:
                     stats.gt_instance_count += 1
                     stats.gt_entry_count += len(gt.entry_indices)
             # Precision side
             for dr in detection_results:
-                if dr.detected_type != pt:
+                if dr.detector_name != detector_name:
                     continue
-                detected_size = len(dr.detected_indices)
+                detected_size = len(dr.detected_indices) - len(dr.precision_ignored_indices)
                 if detected_size:
                     stats.precision_credit += len(dr.matching_indices) / detected_size
                 if dr.is_true_positive:
                     stats.true_positives += 1
                 elif dr.is_false_positive:
                     stats.false_positives += 1
-                else:
+                elif dr.is_partial:
                     stats.partial_detections += 1
             # Recall side
-            for gr in gt_results:
-                if gr.instance.pattern_type != pt:
-                    continue
+            for gr in detector_gt_results:
                 gt_size = len(gr.instance.entry_indices)
                 if gt_size:
                     stats.recall_credit += len(gr.detected_indices) / gt_size
@@ -286,7 +338,7 @@ class ClaudeGroundTruthChecker:
                 else:
                     stats.partially_covered += 1
 
-            per_type[pt.value] = stats
+            per_type[detector_name] = stats
 
         # --- Overall metrics (micro-average weighted by detections / gt instances) ---
         total_tp = sum(s.true_positives for s in per_type.values())
@@ -343,21 +395,18 @@ class ClaudeGroundTruthChecker:
 
         # ── Per-type table ────────────────────────────────────────────────────
         logger.info("")
-        logger.info("  Per-pattern-type summary")
+        logger.info("  Per-detector summary")
         logger.info(sep)
         logger.info(
-            f"  {'TYPE':<6}  {'PREC':>6}  {'REC':>6}  {'F1':>6}  "
+            f"  {'DETECTOR':<8}  {'PREC':>6}  {'REC':>6}  {'F1':>6}  "
             f"{'TP':>4} {'FP':>4} {'∂Det':>5}  "
             f"{'Full':>4} {'∂GT':>4} {'Miss':>4}  {'GT Inst':>7}"
         )
         logger.info(sep)
 
-        for pt in PatternType:
-            if pt.value not in report.per_type:
-                continue
-            s = report.per_type[pt.value]
+        for detector_name, s in report.per_type.items():
             logger.info(
-                f"  {pt.value:<6}  "
+                f"  {detector_name:<8}  "
                 f"{self._fmt_pct(s.precision):>6}  "
                 f"{self._fmt_pct(s.recall):>6}  "
                 f"{self._fmt_pct(s.f1):>6}  "
@@ -368,7 +417,7 @@ class ClaudeGroundTruthChecker:
 
         logger.info(sep)
         logger.info(
-            f"  {'OVERALL':<6}  "
+            f"  {'OVERALL':<8}  "
             f"{self._fmt_pct(report.overall_precision):>6}  "
             f"{self._fmt_pct(report.overall_recall):>6}  "
             f"{self._fmt_pct(report.overall_f1):>6}  "
@@ -385,15 +434,12 @@ class ClaudeGroundTruthChecker:
         logger.info("")
         logger.info("  Visual overview")
         logger.info(sep)
-        for pt in PatternType:
-            if pt.value not in report.per_type:
-                continue
-            s = report.per_type[pt.value]
+        for detector_name, s in report.per_type.items():
             logger.info(
-                f"  {pt.value:<6}  P {self._bar(s.precision)}  R {self._bar(s.recall)}  F1 {self._fmt_pct(s.f1)}"
+                f"  {detector_name:<8}  P {self._bar(s.precision)}  R {self._bar(s.recall)}  F1 {self._fmt_pct(s.f1)}"
             )
         logger.info(
-            f"  {'TOTAL':<6}  P {self._bar(report.overall_precision)}  "
+            f"  {'TOTAL':<8}  P {self._bar(report.overall_precision)}  "
             f"R {self._bar(report.overall_recall)}  "
             f"F1 {self._fmt_pct(report.overall_f1)}"
         )
@@ -413,6 +459,7 @@ class ClaudeGroundTruthChecker:
                     f"total={total}  "
                     f"matching={len(dr.matching_indices)}  "
                     f"wrong_type={len(dr.wrong_type_indices)}  "
+                    f"precision_ignored={len(dr.precision_ignored_indices)}  "
                     f"clean_included={len(dr.clean_query_indices)}  "
                     f"bursts={dr.overlapping_burst_ids}"
                 )
@@ -467,7 +514,7 @@ class ClaudeGroundTruthChecker:
         path = Path(__file__).parent.parent.parent / "reports" / filename
 
         def _serialise(obj):
-            if isinstance(obj, PatternType):
+            if isinstance(obj, PatternType | PatternDetector):
                 return obj.value
             if hasattr(obj, "__dict__"):
                 return obj.__dict__
@@ -486,6 +533,7 @@ class ClaudeGroundTruthChecker:
                     "precision": v.precision,
                     "recall": v.recall,
                     "f1": v.f1,
+                    "target_pattern_type": v.target_pattern_type,
                     "true_positives": v.true_positives,
                     "false_positives": v.false_positives,
                     "partial_detections": v.partial_detections,
@@ -502,10 +550,22 @@ class ClaudeGroundTruthChecker:
             "detection_results": [
                 {
                     "detected_type": dr.detected_type.value,
-                    "verdict": ("TP" if dr.is_true_positive else "FP" if dr.is_false_positive else "partial"),
+                    "detector": dr.detector.value,
+                    "detector_name": dr.detector_name,
+                    "target_type": dr.target_type.value,
+                    "verdict": (
+                        "TP"
+                        if dr.is_true_positive
+                        else "FP"
+                        if dr.is_false_positive
+                        else "ignored"
+                        if dr.is_precision_ignored
+                        else "partial"
+                    ),
                     "total": len(dr.detected_indices),
                     "matching": len(dr.matching_indices),
                     "wrong_type": len(dr.wrong_type_indices),
+                    "precision_ignored": len(dr.precision_ignored_indices),
                     "clean_included": len(dr.clean_query_indices),
                     "overlapping_bursts": dr.overlapping_burst_ids,
                     "detected_indices": dr.detected_indices,

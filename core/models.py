@@ -62,9 +62,17 @@ class PatternType(StrEnum):
     NotMergingProjectionPredicates = "MPP"
 
 
+class PatternDetector(StrEnum):
+    LoopToJoin = "LJ"
+    NotMergingSelectionPredicates = "MSP"
+    NotMergingSelectionPredicatesGlot = "MSP_glot"
+    NotMergingProjectionPredicates = "MPP"
+
+
 @dataclass
 class PatternEvent(ABC):
     id: str
+    detector: PatternDetector
     type: PatternType
     records: list[LogRecord]
 

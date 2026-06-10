@@ -2,8 +2,17 @@ import re
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
-from core.models import LogRecord
-from core.models import PatternType
+import re
+
+from core.detect.detector import Detector
+from core.models import (
+    LogRecord,
+    PatternDetector,
+    PatternEvent,
+    PatternStartEvent,
+    PatternType,
+    PatternEndEvent,
+)
 from schema.tpch import RELATIONSHIPS
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
@@ -44,7 +53,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
                         return True
             return False
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: LogRecord, parsed=None):
         # bucket cannot be empty
         if not self.entries:
             return True
@@ -89,6 +98,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
 class LoopToJoinDetector(SimpleDetector):
     BUCKET_CLASS = LoopToJoinBucket
+    PATTERN_DETECTOR = PatternDetector.LoopToJoin
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 3
     SEND_START_EVENT_THRESHOLD = 5

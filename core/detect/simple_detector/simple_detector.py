@@ -4,11 +4,17 @@ from collections import OrderedDict
 from collections import defaultdict
 from uuid import uuid4
 
+import sqlglot
+
 from core.detect.detector import Detector
-from core.models import LogRecord
-from core.models import PatternEndEvent
-from core.models import PatternEvent
-from core.models import PatternStartEvent
+from core.models import (
+    LogRecord,
+    PatternDetector,
+    PatternEvent,
+    PatternStartEvent,
+    PatternType,
+    PatternEndEvent,
+)
 
 #### REGEX ####
 
@@ -87,7 +93,7 @@ class Bucket:
         self.id = id if id else str(uuid4())
 
     @abstractmethod
-    def matches(self, query) -> bool:
+    def matches(self, query, parsed=None) -> bool:
         raise NotImplementedError
 
     def add(self, record):
@@ -104,12 +110,14 @@ class SimpleDetector(Detector):
 
     # subclasses must define these
     BUCKET_CLASS = None
-    PATTERN_TYPE = None
+    PATTERN_DETECTOR: PatternDetector | None = None
+    PATTERN_TYPE: PatternType | None = None
     MINIMUM_PATTERN_LEN = None
     SEND_START_EVENT_THRESHOLD = None
+    GLOTPARSE = False
 
     # SPACE_TO_DECAY = 4
-    TIME_TO_DECAY = 100000
+    TIME_TO_DECAY = 50000
 
     started_buckets = set()
 
@@ -117,6 +125,10 @@ class SimpleDetector(Detector):
         events = []
         matched_bucket = None
         matched_key = None
+
+        parsed = None
+        if self.GLOTPARSE:
+            parsed = sqlglot.parse_one(log_record.sql)
 
         # bucket decay
         for key in reversed(list(self.buckets)):
@@ -127,6 +139,7 @@ class SimpleDetector(Detector):
                     events.append(
                         PatternEndEvent(
                             id=b.id,
+                            detector=self.PATTERN_DETECTOR,
                             type=self.PATTERN_TYPE,
                             records=b.entries,
                         )
@@ -136,12 +149,12 @@ class SimpleDetector(Detector):
             else:
                 break  # stop early
 
-            if matched_bucket is None and b.matches(log_record):
+            if matched_bucket is None and b.matches(log_record, parsed):
                 matched_bucket = b
 
         # match: read from front to back. the more recently changed buckets are in the front
         for key, b in self.buckets.items():
-            if b.matches(log_record):
+            if b.matches(log_record, parsed):
                 matched_key = key
                 break
 
@@ -156,13 +169,18 @@ class SimpleDetector(Detector):
                 if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
-                        PatternStartEvent(id=bucket.id, type=self.PATTERN_TYPE, records=bucket.entries.copy())
+                        PatternStartEvent(
+                            id=bucket.id,
+                            detector=self.PATTERN_DETECTOR,
+                            type=self.PATTERN_TYPE,
+                            records=bucket.entries.copy(),
+                        )
                     )
 
         # no matching bucket was found; create a new one
         else:
             bucket = self.BUCKET_CLASS()
-            if bucket.matches(log_record):
+            if bucket.matches(log_record, parsed):
                 bucket.add(log_record)
                 key = id(bucket)
                 self.buckets[key] = bucket
@@ -174,7 +192,14 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
+                events.append(
+                    PatternEndEvent(
+                        id=b.id,
+                        detector=self.PATTERN_DETECTOR,
+                        type=self.PATTERN_TYPE,
+                        records=b.entries,
+                    )
+                )
         return events
 
 

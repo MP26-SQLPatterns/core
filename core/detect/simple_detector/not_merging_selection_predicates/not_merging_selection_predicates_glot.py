@@ -6,6 +6,7 @@ from core.detect.simple_detector.simple_detector import SimpleDetector
 
 from core.models import (
     LogRecord,
+    PatternDetector,
     PatternEvent,
     PatternType,
     PatternEndEvent,
@@ -19,10 +20,14 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
         self.parsed_base = None
+        self.parsed_base_masked_where = None
+        self.base_selection_set = None
 
-    def matches(self, query: LogRecord):
+    def matches(self, query, parsed=None):
+        if parsed == None:
+            raise ValueError
+
         if not self.entries:
-            parsed = sqlglot.parse_one(query.sql)
             if not "where" in parsed.args:
                 return False
             self.parsed_base = parsed
@@ -32,20 +37,25 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
         base = self.entries[-1].sql
         current_query = query.sql
 
-        parsed_curent_query = sqlglot.parse_one(current_query)
+        parsed_curent_query = parsed
 
         if not "where" in parsed_curent_query.args:
             return False
+        
+        if self.parsed_base_masked_where == None:
+            self.parsed_base_masked_where = self.mask_where(self.parsed_base)
+
+        if self.base_selection_set == None:
+            self.base_selection_set = self.to_selection_set(self.parsed_base)
 
         current_set = self.to_selection_set(parsed_curent_query)
-        base_set = self.to_selection_set(self.parsed_base)
 
-        difference = current_set.symmetric_difference(base_set)
+        difference = current_set.symmetric_difference(self.base_selection_set)
 
         if len(difference) > 0:
             return False
 
-        if self.mask_where(parsed_curent_query) != self.mask_where(self.parsed_base):
+        if self.mask_where(parsed_curent_query) != self.parsed_base_masked_where:
             return False
 
         return True
@@ -82,6 +92,8 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
 
 class NotMergingSelectionPredicatesGlotDetector(SimpleDetector):
     BUCKET_CLASS = NotMergingSelectionPredicatesGlotBucket
+    PATTERN_DETECTOR = PatternDetector.NotMergingSelectionPredicatesGlot
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
-    MINIMUM_PATTERN_LEN = 4
+    MINIMUM_PATTERN_LEN = 6
     DETECTION_THRESHOLD = 5
+    GLOTPARSE = True
