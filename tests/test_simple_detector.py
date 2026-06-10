@@ -17,7 +17,7 @@ def _record(idx: int, where_value: int) -> LogRecord:
 def test_glot_msp_detector_does_not_duplicate_initial_bucket_record() -> None:
     detector = NotMergingSelectionPredicatesGlotDetector()
 
-    for idx in range(4):
+    for idx in range(detector.MINIMUM_PATTERN_LEN):
         detector.handle_query(_record(idx, idx))
 
     events = detector.clean_up()
@@ -25,4 +25,4 @@ def test_glot_msp_detector_does_not_duplicate_initial_bucket_record() -> None:
     assert len(events) == 1
     event = events[0]
     assert isinstance(event, PatternEndEvent)
-    assert [record.idx for record in event.records] == [0, 1, 2, 3]
+    assert [record.idx for record in event.records] == list(range(detector.MINIMUM_PATTERN_LEN))
