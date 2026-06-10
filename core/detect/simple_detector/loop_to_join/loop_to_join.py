@@ -40,10 +40,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
                 # check if any combination of these columns from base and candidate are in RELATIONSHIPS
                 for j in plus_one_query_select:
-                    if (j, col) in RELATIONSHIP_SET and (
-                        col,
-                        value,
-                    ) not in RELATIONSHIP_SET:
+                    if (j, col) in RELATIONSHIP_SET and (col, value) not in RELATIONSHIP_SET:
                         return True
             return False
 
@@ -64,9 +61,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
         # CASE 2:
         # after we have found the +1 query and the first of the n queries
-        clauses_to_compare_for_exact_match = [
-            "SELECT",
-        ]
+        clauses_to_compare_for_exact_match = ["SELECT"]
 
         for clause in clauses_to_compare_for_exact_match:
             if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(

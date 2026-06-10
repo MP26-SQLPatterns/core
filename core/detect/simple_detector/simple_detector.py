@@ -131,11 +131,8 @@ class SimpleDetector(Detector):
                             records=b.entries,
                         )
                     )
-                try:
-                    self.started_buckets.remove(b.id)
-                except:
-                    pass
-                del self.buckets[key]
+                self.started_buckets.discard(b.id)
+                self.buckets.pop(key)
             else:
                 break  # stop early
 
@@ -159,11 +156,7 @@ class SimpleDetector(Detector):
                 if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
-                        PatternStartEvent(
-                            id=bucket.id,
-                            type=self.PATTERN_TYPE,
-                            records=bucket.entries.copy(),
-                        )
+                        PatternStartEvent(id=bucket.id, type=self.PATTERN_TYPE, records=bucket.entries.copy())
                     )
 
         # no matching bucket was found; create a new one
@@ -181,13 +174,7 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(
-                    PatternEndEvent(
-                        id=b.id,
-                        type=self.PATTERN_TYPE,
-                        records=b.entries,
-                    )
-                )
+                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
         return events
 
 
