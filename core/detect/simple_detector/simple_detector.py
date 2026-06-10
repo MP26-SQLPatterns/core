@@ -1,17 +1,14 @@
-from abc import abstractmethod
-from dataclasses import field
 import re
-from collections import defaultdict, OrderedDict
+from abc import abstractmethod
+from collections import OrderedDict
+from collections import defaultdict
 from uuid import uuid4
 
 from core.detect.detector import Detector
-from core.models import (
-    LogRecord,
-    PatternEvent,
-    PatternStartEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import LogRecord
+from core.models import PatternEndEvent
+from core.models import PatternEvent
+from core.models import PatternStartEvent
 
 #### REGEX ####
 
@@ -134,11 +131,8 @@ class SimpleDetector(Detector):
                             records=b.entries,
                         )
                     )
-                try:
-                    self.started_buckets.remove(b.id)
-                except:
-                    pass
-                del self.buckets[key]
+                self.started_buckets.discard(b.id)
+                self.buckets.pop(key)
             else:
                 break  # stop early
 
@@ -159,14 +153,10 @@ class SimpleDetector(Detector):
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
 
             if self.enable_incomplete_knowledge:
-                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and not bucket.id in self.started_buckets:
+                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
-                        PatternStartEvent(
-                            id=bucket.id,
-                            type=self.PATTERN_TYPE,
-                            records=bucket.entries.copy(),
-                        )
+                        PatternStartEvent(id=bucket.id, type=self.PATTERN_TYPE, records=bucket.entries.copy())
                     )
 
         # no matching bucket was found; create a new one
@@ -184,13 +174,7 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(
-                    PatternEndEvent(
-                        id=b.id,
-                        type=self.PATTERN_TYPE,
-                        records=b.entries,
-                    )
-                )
+                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
         return events
 
 

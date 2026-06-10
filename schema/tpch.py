@@ -1,7 +1,6 @@
 # tpch.py
 
 from dataclasses import dataclass
-from typing import Optional, Dict, List
 
 # ----------------------------
 
@@ -15,14 +14,14 @@ class Column:
     name: str
     type: str
     primary_key: bool = False
-    foreign_key: Optional[str] = None  # format: "table.column"
+    foreign_key: str | None = None  # format: "table.column"
 
 
 @dataclass(frozen=True)
 class Table:
     name: str
     rows: int
-    columns: Dict[str, Column]
+    columns: dict[str, Column]
 
 
 @dataclass(frozen=True)
@@ -160,7 +159,7 @@ LINEITEM = Table(
 
 # ----------------------------
 
-SCHEMA: Dict[str, Table] = {
+SCHEMA: dict[str, Table] = {
     "region": REGION,
     "nation": NATION,
     "supplier": SUPPLIER,
@@ -177,7 +176,7 @@ SCHEMA: Dict[str, Table] = {
 
 # ----------------------------
 
-RELATIONSHIPS: List[Relationship] = [
+RELATIONSHIPS: list[Relationship] = [
     Relationship("n_regionkey", "r_regionkey"),
     Relationship("s_nationkey", "n_nationkey"),
     Relationship("c_nationkey", "n_nationkey"),

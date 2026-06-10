@@ -1,15 +1,10 @@
-import core.detect.simple_detector.simple_detector as simple_detector
-from core.detect.simple_detector.simple_detector import SimpleDetector
-
-from core.models import (
-    LogRecord,
-    PatternEvent,
-    PatternType,
-    PatternEndEvent,
-)
 import re
 from datetime import datetime
-import logging
+
+import core.detect.simple_detector.simple_detector as simple_detector
+from core.detect.simple_detector.simple_detector import SimpleDetector
+from core.models import LogRecord
+from core.models import PatternType
 
 # REGEX
 
