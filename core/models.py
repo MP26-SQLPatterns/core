@@ -1,8 +1,7 @@
 from abc import ABC
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
-from uuid import uuid4
 
 
 @dataclass

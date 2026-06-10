@@ -1,17 +1,14 @@
-from abc import abstractmethod
-from dataclasses import field
 import re
-from collections import defaultdict, OrderedDict
+from abc import abstractmethod
+from collections import OrderedDict
+from collections import defaultdict
 from uuid import uuid4
 
 from core.detect.detector import Detector
-from core.models import (
-    LogRecord,
-    PatternEvent,
-    PatternStartEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import LogRecord
+from core.models import PatternEndEvent
+from core.models import PatternEvent
+from core.models import PatternStartEvent
 
 #### REGEX ####
 
@@ -159,7 +156,7 @@ class SimpleDetector(Detector):
             self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
 
             if self.enable_incomplete_knowledge:
-                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and not bucket.id in self.started_buckets:
+                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     events.append(
                         PatternStartEvent(

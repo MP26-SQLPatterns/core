@@ -1,12 +1,7 @@
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
-
-from core.models import (
-    LogRecord,
-    PatternEvent,
-    PatternType,
-    PatternEndEvent,
-)
+from core.models import LogRecord
+from core.models import PatternType
 
 """Not merging projection predicates searches for queries that have the different arguments in the SELECT clause but are otherwise the same."""
 

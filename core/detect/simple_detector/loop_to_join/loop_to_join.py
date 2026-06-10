@@ -1,15 +1,9 @@
-import core.detect.simple_detector.simple_detector as simple_detector
-from core.detect.simple_detector.simple_detector import SimpleDetector
 import re
 
-from core.detect.detector import Detector
-from core.models import (
-    LogRecord,
-    PatternEvent,
-    PatternStartEvent,
-    PatternType,
-    PatternEndEvent,
-)
+import core.detect.simple_detector.simple_detector as simple_detector
+from core.detect.simple_detector.simple_detector import SimpleDetector
+from core.models import LogRecord
+from core.models import PatternType
 from schema.tpch import RELATIONSHIPS
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
@@ -46,10 +40,10 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
                 # check if any combination of these columns from base and candidate are in RELATIONSHIPS
                 for j in plus_one_query_select:
-                    if (j, col) in RELATIONSHIP_SET and not (
+                    if (j, col) in RELATIONSHIP_SET and (
                         col,
                         value,
-                    ) in RELATIONSHIP_SET:
+                    ) not in RELATIONSHIP_SET:
                         return True
             return False
 
