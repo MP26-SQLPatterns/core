@@ -14,7 +14,6 @@ import re
 from datetime import datetime
 import logging
 
-# REGEX
 
 class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
     def __init__(self) -> None:
@@ -26,7 +25,6 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
             parsed = sqlglot.parse_one(query.sql)
             if not "where" in parsed.args:
                 return False
-            self.add(query)
             self.parsed_base = parsed
             return True
 
@@ -46,12 +44,11 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
 
         if len(difference) > 0:
             return False
-        
+
         if self.mask_where(parsed_curent_query) != self.mask_where(self.parsed_base):
             return False
-        
+
         return True
-    
 
     def to_selection_set(self, parsed_query):
         flat = self.flatten_ands(self.mask_literals(parsed_query.args["where"].this))
@@ -68,13 +65,11 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
         """Return a copy of node with all literal values replaced."""
         return node.transform(
             lambda current: (
-                expressions.Placeholder(this="LITERAL")
-                if isinstance(current, expressions.Literal)
-                else current
+                expressions.Placeholder(this="LITERAL") if isinstance(current, expressions.Literal) else current
             ),
             copy=True,
         )
-    
+
     def mask_where(self, node: Expr) -> Expr:
         masked = node.copy()
 
