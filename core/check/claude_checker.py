@@ -231,10 +231,7 @@ class ClaudeGroundTruthChecker:
 
     @staticmethod
     def _ignore_for_precision(detected_type: PatternType, actual_type: PatternType) -> bool:
-        return (
-            detected_type == PatternType.NotMergingSelectionPredicates
-            and actual_type == PatternType.LoopToJoin
-        )
+        return detected_type == PatternType.NotMergingSelectionPredicates and actual_type == PatternType.LoopToJoin
 
     def _match_ground_truth(
         self,

@@ -41,7 +41,7 @@ class NotMergingSelectionPredicatesGlotBucket(simple_detector.Bucket):
 
         if not "where" in parsed_curent_query.args:
             return False
-        
+
         if self.parsed_base_masked_where == None:
             self.parsed_base_masked_where = self.mask_where(self.parsed_base)
 
