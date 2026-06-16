@@ -135,6 +135,19 @@ class Binning:
         upper = (2 ** (exp + 1)) - 1
         return f"{lower}-{upper}"
 
+    @staticmethod
+    def sort_duration_bins(bins: dict) -> list[str]:
+        def lower_bound(label: str) -> int:
+            if label == "0":
+                return 0
+            return int(label.split("-")[0])
+
+        all_bins = set()
+        for t in bins:
+            all_bins.update(bins[t].keys())
+
+        return sorted(all_bins, key=lower_bound)
+
 
 # =========================================================
 # Dashboard Informer (main component)
@@ -194,9 +207,20 @@ class DashboardInformer(Informer):
     def _render_pattern_section(self, pattern_type, bursts) -> str:
         cards = "".join(self._render_burst(b) for b in bursts)
 
+        # description texts, specific to the pattern type
+        description = "No description available for this pattern type."
+        if pattern_type.name == "LoopToJoin":
+            description = "This pattern indicates that a loop of queries is being executed, which could potentially be optimized into a single JOIN query. Each occurrence represents a sequence of similar queries that share a common structure but differ in specific values (e.g., different parameters)."
+        elif pattern_type.name == "NotMergingProjectionPredicates":
+            description = "This pattern indicates that there are multiple queries that could potentially be merged into a single query with combined projection and predicate logic. Each occurrence represents a set of queries that access the same tables and could be optimized by merging their logic together."
+        elif pattern_type.name == "NotMergingSelectionPredicates":
+            description = "This pattern indicates that there are multiple queries that could potentially be merged into a single query with combined selection predicates. Each occurrence represents a set of queries that access the same tables and could be optimized by merging their selection logic together."
+        else:
+            description = "No description available for this pattern type."
         return f"""
         <section>
             <h2>{pattern_type.name} ({len(bursts)})</h2>
+            <p>{description}</p>
             {cards}
         </section>
         """
@@ -250,6 +274,8 @@ class DashboardInformer(Informer):
             for v in values:
                 duration_bins[t][Binning.duration_bin(v)] += 1
 
+        duration_labels = Binning.sort_duration_bins(duration_bins)
+
         instance_labels = list(stats["instance_counts"].keys())
         instance_values = list(stats["instance_counts"].values())
         line_values = list(stats["line_counts"].values())
@@ -257,10 +283,33 @@ class DashboardInformer(Informer):
         return f"""
         <div class="chart-grid">
 
-            <div class="chart-card"><canvas id="pieInstances"></canvas></div>
-            <div class="chart-card"><canvas id="pieLines"></canvas></div>
-            <div class="chart-card"><canvas id="barLengths"></canvas></div>
-            <div class="chart-card"><canvas id="barDurations"></canvas></div>
+        <details open class="chart-wrapper">
+            <summary>Pattern Instances</summary>
+            <div class="chart-card">
+                <canvas id="pieInstances"></canvas>
+            </div>
+        </details>
+
+        <details open class="chart-wrapper">
+            <summary>Lines Containing Antipatterns</summary>
+            <div class="chart-card">
+                <canvas id="pieLines"></canvas>
+            </div>
+        </details>
+
+        <details open class="chart-wrapper">
+            <summary>Pattern Length Distribution</summary>
+            <div class="chart-card">
+                <canvas id="barLengths"></canvas>
+            </div>
+        </details>
+
+        <details open class="chart-wrapper">
+            <summary>Duration Distribution</summary>
+            <div class="chart-card">
+                <canvas id="barDurations"></canvas>
+            </div>
+        </details>
 
         </div>
 
@@ -273,9 +322,7 @@ class DashboardInformer(Informer):
         const durationBins = {json.dumps(duration_bins)};
 
         const LENGTH_LABELS = ["1-10","11-50","51-100","101-200","200+"];
-
-        // restored exponential structure (kept flexible, not hardcoded in backend logic)
-        const DURATION_LABELS = Object.keys(durationBins[instanceLabels[0]] || {{}});
+        const DURATION_LABELS = {json.dumps(duration_labels)};
 
         // -------------------------
         // PIE: Instances
@@ -383,7 +430,7 @@ class DashboardInformer(Informer):
                         title: {{
                             display: true,
                             text: "Duration (log-scale buckets)"
-                        }}
+                        }},
                     }},
                     y: {{
                         title: {{
@@ -437,11 +484,23 @@ class DashboardInformer(Informer):
                     width: 100% !important;
                     height: 100% !important;
                 }}
-            </style>
+                pre {{
+                    background: #eee;
+                    padding: 10px;
+
+                    white-space: pre-wrap;      /* allows line wrapping */
+                    word-break: break-word;     /* breaks long tokens safely */
+                    overflow-wrap: anywhere;     /* modern fallback */
+                }}
+        </style>
         </head>
         <body>
             <h1>Antipattern Dashboard</h1>
+            <p>We tested your log records for antipatterns (specifically, LoopToJoin, NotMergingProjectionPredicates, NotMergingSelectionPredicates):</p>
+            <p>For each antipattern, we show statistics about how many times it was detected, how many log records were involved, and distributions of their lengths and durations. You can also expand each antipattern type to see detailed information about each occurrence, including the queries involved and how they evolved. The differences between two consecutive queries are highlighted.</p>
+            <h2>Statistics</h2>
             {charts}
+            <h2>Detailed Antipattern Occurences</h2>
             {sections}
         </body>
         </html>
