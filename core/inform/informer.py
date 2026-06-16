@@ -1,9 +1,8 @@
 import logging
 import webbrowser
 from pathlib import Path
-from datetime import datetime
 import difflib
-from collections import defaultdict
+from collections import defaultdict, Counter
 from abc import ABC, abstractmethod
 from core.models import PatternEndEvent, PatternEvent
 
@@ -37,6 +36,29 @@ class DashboardModel:
 
     def get_bursts(self, pattern_type):
         return self.by_type[pattern_type]
+
+    def summary_stats(self):
+        instance_counts = Counter()
+        line_counts = Counter()
+        lengths_by_type = defaultdict(list)
+        durations_by_type = defaultdict(list)
+
+        for t, events in self.by_type.items():
+            instance_counts[t.name] = len(events)
+            line_counts[t.name] = sum(len(e.records) for e in events)
+
+            for e in events:
+                lengths_by_type[t.name].append(len(e.records))
+                durations_by_type[t.name].append(
+                    e.records[-1].timestamp - e.records[0].timestamp
+                )
+
+        return {
+            "instance_counts": instance_counts,
+            "line_counts": line_counts,
+            "lengths_by_type": lengths_by_type,
+            "durations_by_type": durations_by_type,
+        }
 
 
 class DashboardInformer(Informer):
@@ -143,8 +165,128 @@ class DashboardInformer(Informer):
             </section>
         """
 
+    def _render_charts(self, stats):
+        import json
+
+        instance_labels = list(stats["instance_counts"].keys())
+        instance_values = list(stats["instance_counts"].values())
+
+        line_values = list(stats["line_counts"].values())
+
+        # flatten distributions
+        all_lengths = []
+        length_labels = []
+        for k, v in stats["lengths_by_type"].items():
+            for x in v:
+                all_lengths.append(x)
+                length_labels.append(k)
+
+        all_durations = []
+        for v in stats["durations_by_type"].values():
+            all_durations.extend(v)
+
+        return f"""
+            <div class="chart-grid">
+                <div class="chart-card">
+                    <canvas id="pieInstances"></canvas>
+                </div>
+
+                <div class="chart-card">
+                    <canvas id="pieLines"></canvas>
+                </div>
+
+                <div class="chart-card">
+                    <canvas id="barLengths"></canvas>
+                </div>
+
+                <div class="chart-card">
+                    <canvas id="lineDurations"></canvas>
+                </div>
+            </div>
+
+            <script>
+                const instanceData = {json.dumps(instance_values)};
+                const instanceLabels = {json.dumps(instance_labels)};
+
+                const lineData = {json.dumps(line_values)};
+
+                const lengths = {json.dumps(all_lengths)};
+                const durationData = {json.dumps(sorted(all_durations))};
+
+                new Chart(document.getElementById('pieInstances'), {{
+                    type: 'pie',
+                    data: {{
+                        labels: instanceLabels,
+                        datasets: [{{ data: instanceData }}]
+                    }},
+                    options: {{
+                        maintainAspectRatio: false,
+                        plugins: {{
+                            title: {{
+                                display: true,
+                                text: "Distribution of Pattern Bursts"
+                            }}
+                        }}
+                    }}
+                }});
+
+                new Chart(document.getElementById('pieLines'), {{
+                    type: 'pie',
+                    data: {{
+                        labels: instanceLabels,
+                        datasets: [{{ data: lineData }}]
+                    }}, 
+                    options: {{
+                        maintainAspectRatio: false,
+                        plugins: {{
+                            title: {{
+                                display: true,
+                                text: "Distribution of Lines containing Antipatterns"
+                            }}
+                        }}
+                    }}
+                }});
+
+                new Chart(document.getElementById('barLengths'), {{
+                    type: 'bar',
+                    data: {{
+                        labels: lengths.map((_, i) => i),
+                        datasets: [{{ data: lengths }}]
+                    }}, 
+                    options: {{
+                        maintainAspectRatio: false,
+                        plugins: {{
+                            title: {{
+                                display: true,
+                                text: "Distribution of Pattern Lengths"
+                            }}
+                        }}
+                    }}
+                }});
+
+                new Chart(document.getElementById('lineDurations'), {{
+                    type: 'line',
+                    data: {{
+                        labels: durationData.map((_, i) => i),
+                        datasets: [{{ data: durationData }}]
+                    }}, 
+                    options: {{
+                        maintainAspectRatio: false,
+                        plugins: {{
+                            title: {{
+                                display: true,
+                                text: "Antipattern Duration"
+                            }}
+                        }}
+                    }}
+                }});
+            </script>
+            """
+
     def _build_html(self, events):
         model = DashboardModel(events)
+        stats = model.summary_stats()
+        charts_html = self._render_charts(stats)
 
         sections = []
 
@@ -157,6 +299,7 @@ class DashboardInformer(Informer):
         <html>
         <head>
             <title>Antipattern Dashboard</title>
+            <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
             <style> 
                 body {{
                     font-family: Arial, sans-serif; 
@@ -178,9 +321,30 @@ class DashboardInformer(Informer):
                     padding: 10px;
                     overflow-x: auto; 
                 }}
+                .chart-grid {{
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(300px, 1fr));
+                    gap: 15px;
+                    align-items: start;
+                    margin-bottom: 20px;
+                }}
+                .chart-card {{
+                    background: white;
+                    padding: 10px;
+                    border-radius: 8px;
+                    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+
+                    /* prevents full-page stretching */
+                    height: 280px;
+                }}
+                canvas {{
+                    width: 100% !important;
+                    height: 100% !important;
+                }}
             </style></head>
         <body>
             <h1>Antipattern Dashboard</h1>
+            {charts_html}
             {''.join(sections)}
         </body>
         </html>
