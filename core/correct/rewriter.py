@@ -80,3 +80,5 @@ class LTJRewriter(Rewriter):
         parsed_first_record = sqlglot.parse_one(initial_record)
 
         transformed = transformed.where(parsed_first_record.args["where"].this, append=True)
+
+        return transformed.sql()
