@@ -15,7 +15,7 @@ from core.detect.simple_detector.not_merging_projection_predicates.not_merging_p
 from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
     NotMergingSelectionPredicatesDetector,
 )
-from core.inform.informer import StdOutInformer, DashboardInformer
+from core.inform.dashboard_informer import DashboardInformer
 from core.models import PatternEvent
 from core.models import PatternType
 from core.workload import get_log_stream
