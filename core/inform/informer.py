@@ -106,10 +106,12 @@ class DashboardInformer(Informer):
 
         html = []
         for token in diff:
+            # added tokens
             if token.startswith("+ "):
                 html.append(f'<span style="background:#c8f7c5"> {token[2:]} </span>')
-            elif token.startswith("- "):
-                html.append(f'<span style="background:#f7c5c5"> {token[2:]} </span>')
+            # removed tokens
+            # elif token.startswith("- "):
+            #    html.append(f'<span style="background:#f7c5c5"> {token[2:]} </span>')
             elif token.startswith("  "):
                 html.append(token[2:])
         return " ".join(html)
@@ -167,121 +169,231 @@ class DashboardInformer(Informer):
 
     def _render_charts(self, stats):
         import json
+        from collections import defaultdict
 
+        # -------------------------
+        # Helpers: histogram bins
+        # -------------------------
+        def length_bin(v):
+            if v <= 10:
+                return "1-10"
+            elif v <= 50:
+                return "11-50"
+            elif v <= 100:
+                return "51-100"
+            elif v <= 200:
+                return "101-200"
+            else:
+                return "200+"
+
+        def duration_bin(
+            v,
+        ):
+            if v <= 50:
+                return "0-50"
+            elif v <= 200:
+                return "51-200"
+            elif v <= 500:
+                return "201-500"
+            elif v <= 1000:
+                return "501-1000"
+            elif v <= 2000:
+                return "1001-2000"
+            elif v <= 4000:
+                return "2001-4000"
+            elif v <= 8000:
+                return "4001-8000"
+            else:
+                return "8000+"
+
+        # -------------------------
+        # Pie charts
+        # -------------------------
         instance_labels = list(stats["instance_counts"].keys())
         instance_values = list(stats["instance_counts"].values())
 
         line_values = list(stats["line_counts"].values())
 
-        # flatten distributions
-        all_lengths = []
-        length_labels = []
-        for k, v in stats["lengths_by_type"].items():
-            for x in v:
-                all_lengths.append(x)
-                length_labels.append(k)
+        # -------------------------
+        # Histogram: lengths grouped by type
+        # -------------------------
+        length_bins_by_type = defaultdict(lambda: defaultdict(int))
 
-        all_durations = []
-        for v in stats["durations_by_type"].values():
-            all_durations.extend(v)
+        for t, values in stats["lengths_by_type"].items():
+            for v in values:
+                length_bins_by_type[t][length_bin(v)] += 1
+
+        # -------------------------
+        # Histogram: durations grouped by type
+        # -------------------------
+        duration_bins_by_type = defaultdict(lambda: defaultdict(int))
+
+        for t, values in stats["durations_by_type"].items():
+            for v in values:
+                duration_bins_by_type[t][duration_bin(v)] += 1
 
         return f"""
-            <div class="chart-grid">
-                <div class="chart-card">
-                    <canvas id="pieInstances"></canvas>
-                </div>
+        <div class="chart-grid">
 
-                <div class="chart-card">
-                    <canvas id="pieLines"></canvas>
-                </div>
-
-                <div class="chart-card">
-                    <canvas id="barLengths"></canvas>
-                </div>
-
-                <div class="chart-card">
-                    <canvas id="lineDurations"></canvas>
-                </div>
+            <div class="chart-card">
+                <canvas id="pieInstances"></canvas>
             </div>
 
-            <script>
-                const instanceData = {json.dumps(instance_values)};
-                const instanceLabels = {json.dumps(instance_labels)};
+            <div class="chart-card">
+                <canvas id="pieLines"></canvas>
+            </div>
 
-                const lineData = {json.dumps(line_values)};
+            <div class="chart-card">
+                <canvas id="barLengths"></canvas>
+            </div>
 
-                const lengths = {json.dumps(all_lengths)};
-                const durationData = {json.dumps(sorted(all_durations))};
+            <div class="chart-card">
+                <canvas id="barDurations"></canvas>
+            </div>
 
-                new Chart(document.getElementById('pieInstances'), {{
-                    type: 'pie',
-                    data: {{
-                        labels: instanceLabels,
-                        datasets: [{{ data: instanceData }}]
+        </div>
+
+        <script>
+            const instanceLabels = {json.dumps(instance_labels)};
+            const instanceData = {json.dumps(instance_values)};
+            const lineData = {json.dumps(line_values)};
+
+            const lengthBinsByType = {json.dumps(length_bins_by_type)};
+            const durationBinsByType = {json.dumps(duration_bins_by_type)};
+
+            const BIN_LABELS_LENGTH = ["1-10", "11-50", "51-100", "101-200", "200+"];
+            const BIN_LABELS_DURATION = ["0-50", "51-200", "201-500", "501-1000", "1001-2000", "2001-4000", "4001-8000", "8000+"];
+
+            // -------------------------
+            // Pie: instances
+            // -------------------------
+            new Chart(document.getElementById('pieInstances'), {{
+                type: 'pie',
+                data: {{
+                    labels: instanceLabels,
+                    datasets: [{{ data: instanceData }}]
+                }},
+                options: {{
+                    maintainAspectRatio: false,
+                    plugins: {{
+                        title: {{
+                            display: true,
+                            text: "Pattern Instances per Type"
+                        }}
+                    }}
+                }}
+            }});
+
+            // -------------------------
+            // Pie: lines
+            // -------------------------
+            new Chart(document.getElementById('pieLines'), {{
+                type: 'pie',
+                data: {{
+                    labels: instanceLabels,
+                    datasets: [{{ data: lineData }}]
+                }},
+                options: {{
+                    maintainAspectRatio: false,
+                    plugins: {{
+                        title: {{
+                            display: true,
+                            text: "Lines Containing Antipatterns"
+                        }}
+                    }}
+                }}
+            }});
+
+            // -------------------------
+            // Bar: pattern lengths (grouped histogram)
+            // -------------------------
+            new Chart(document.getElementById('barLengths'), {{
+                type: 'bar',
+                data: {{
+                    labels: BIN_LABELS_LENGTH,
+                    datasets: Object.keys(lengthBinsByType).map(type => ({{
+                        label: type,
+                        data: BIN_LABELS_LENGTH.map(b => lengthBinsByType[type][b] || 0)
+                    }}))
+                }},
+                options: {{
+                    maintainAspectRatio: false,
+                    plugins: {{
+                        title: {{
+                            display: true,
+                            text: "Pattern Length Distribution (Histogram)"
+                        }}
                     }},
-                    options: {{
-                        maintainAspectRatio: false,
-                        plugins: {{
+                    scales: {{
+                        x: {{
                             title: {{
                                 display: true,
-                                text: "Distribution of Pattern Bursts"
+                                text: "Pattern Length"
+                            }}
+                        }},
+                        y: {{
+                            title: {{
+                                display: true,
+                                text: "Count"
+                            }},
+                            beginAtZero: true,
+                            ticks: {{
+                                stepSize: 1,
+                                callback: function(value) {{
+                                        return Number.isInteger(value) ? value : null;
+                                }}
                             }}
                         }}
                     }}
-                }});
+                }}
+            }});
 
-                new Chart(document.getElementById('pieLines'), {{
-                    type: 'pie',
-                    data: {{
-                        labels: instanceLabels,
-                        datasets: [{{ data: lineData }}]
-                    }}, 
-                    options: {{
-                        maintainAspectRatio: false,
-                        plugins: {{
+            // -------------------------
+            // Bar: durations (grouped histogram)
+            // -------------------------
+            new Chart(document.getElementById('barDurations'), {{
+                type: 'bar',
+                data: {{
+                    labels: BIN_LABELS_DURATION,
+                    datasets: Object.keys(durationBinsByType).map(type => ({{
+                        label: type,
+                        data: BIN_LABELS_DURATION.map(b => durationBinsByType[type][b] || 0)
+                    }}))
+                }},
+                options: {{
+                    maintainAspectRatio: false,
+                    plugins: {{
+                        title: {{
+                            display: true,
+                            text: "Antipattern Duration Distribution (Histogram)"
+                        }}
+                    }},
+                    scales: {{
+                        x: {{
                             title: {{
                                 display: true,
-                                text: "Distribution of Lines containing Antipatterns"
+                                text: "Duration"
+                            }}
+                        }},
+                        y: {{
+                            title: {{
+                                display: true,
+                                text: "Count"
+                            }},
+                            beginAtZero: true,
+                            ticks: {{
+                                stepSize: 1,
+                                callback: function(value) {{
+                                        return Number.isInteger(value) ? value : null;
+                                }}
                             }}
                         }}
                     }}
-                }});
+                }}
+            }});
 
-                new Chart(document.getElementById('barLengths'), {{
-                    type: 'bar',
-                    data: {{
-                        labels: lengths.map((_, i) => i),
-                        datasets: [{{ data: lengths }}]
-                    }}, 
-                    options: {{
-                        maintainAspectRatio: false,
-                        plugins: {{
-                            title: {{
-                                display: true,
-                                text: "Distribution of Pattern Lengths"
-                            }}
-                        }}
-                    }}
-                }});
-
-                new Chart(document.getElementById('lineDurations'), {{
-                    type: 'line',
-                    data: {{
-                        labels: durationData.map((_, i) => i),
-                        datasets: [{{ data: durationData }}]
-                    }}, 
-                    options: {{
-                        maintainAspectRatio: false,
-                        plugins: {{
-                            title: {{
-                                display: true,
-                                text: "Antipattern Duration"
-                            }}
-                        }}
-                    }}
-                }});
-            </script>
-            """
+        </script>
+        """
 
     def _build_html(self, events):
         model = DashboardModel(events)
