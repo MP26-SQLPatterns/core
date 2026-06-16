@@ -5,6 +5,7 @@ import difflib
 from collections import defaultdict, Counter
 from abc import ABC, abstractmethod
 from core.models import PatternEndEvent, PatternEvent
+import math
 
 logger = logging.getLogger("informer")
 
@@ -186,26 +187,6 @@ class DashboardInformer(Informer):
             else:
                 return "200+"
 
-        def duration_bin(
-            v,
-        ):
-            if v <= 50:
-                return "0-50"
-            elif v <= 200:
-                return "51-200"
-            elif v <= 500:
-                return "201-500"
-            elif v <= 1000:
-                return "501-1000"
-            elif v <= 2000:
-                return "1001-2000"
-            elif v <= 4000:
-                return "2001-4000"
-            elif v <= 8000:
-                return "4001-8000"
-            else:
-                return "8000+"
-
         # -------------------------
         # Pie charts
         # -------------------------
@@ -224,13 +205,40 @@ class DashboardInformer(Informer):
                 length_bins_by_type[t][length_bin(v)] += 1
 
         # -------------------------
-        # Histogram: durations grouped by type
+        # graph duration based on histogram
         # -------------------------
+        def duration_bin(v):
+            if v < 0:
+                return "0"
+
+            if v <= 1:
+                return "0-1"
+
+            # find highest power of 2 <= v
+            exp = int(math.log2(v))
+            lower = 2**exp
+            upper = (2 ** (exp + 1)) - 1
+
+            # if lower >= 1000000:
+            #    return "1000000+"
+
+            return f"{lower}-{upper}"
+
+        # fill bins
         duration_bins_by_type = defaultdict(lambda: defaultdict(int))
 
         for t, values in stats["durations_by_type"].items():
             for v in values:
                 duration_bins_by_type[t][duration_bin(v)] += 1
+
+        # compute labels
+        all_bins = set()
+        for t in duration_bins_by_type:
+            all_bins.update(duration_bins_by_type[t].keys())
+
+        bin_labels = sorted(
+            all_bins, key=lambda x: int(x.split("-")[0].replace("+", ""))
+        )
 
         return f"""
         <div class="chart-grid">
@@ -262,7 +270,7 @@ class DashboardInformer(Informer):
             const durationBinsByType = {json.dumps(duration_bins_by_type)};
 
             const BIN_LABELS_LENGTH = ["1-10", "11-50", "51-100", "101-200", "200+"];
-            const BIN_LABELS_DURATION = ["0-50", "51-200", "201-500", "501-1000", "1001-2000", "2001-4000", "4001-8000", "8000+"];
+            const BIN_LABELS_DURATION = {json.dumps(bin_labels)}
 
             // -------------------------
             // Pie: instances
@@ -321,7 +329,7 @@ class DashboardInformer(Informer):
                     plugins: {{
                         title: {{
                             display: true,
-                            text: "Pattern Length Distribution (Histogram)"
+                            text: "Pattern Length Distribution"
                         }}
                     }},
                     scales: {{
@@ -349,7 +357,7 @@ class DashboardInformer(Informer):
             }});
 
             // -------------------------
-            // Bar: durations (grouped histogram)
+            // Ldurations
             // -------------------------
             new Chart(document.getElementById('barDurations'), {{
                 type: 'bar',
@@ -357,7 +365,7 @@ class DashboardInformer(Informer):
                     labels: BIN_LABELS_DURATION,
                     datasets: Object.keys(durationBinsByType).map(type => ({{
                         label: type,
-                        data: BIN_LABELS_DURATION.map(b => durationBinsByType[type][b] || 0)
+                        data: BIN_LABELS_DURATION.map(b => durationBinsByType[type][b] || 0),
                     }}))
                 }},
                 options: {{
@@ -365,15 +373,16 @@ class DashboardInformer(Informer):
                     plugins: {{
                         title: {{
                             display: true,
-                            text: "Antipattern Duration Distribution (Histogram)"
+                            text: "Duration Distribution"
                         }}
                     }},
                     scales: {{
                         x: {{
                             title: {{
                                 display: true,
-                                text: "Duration"
-                            }}
+                                text: "Duration (logical time)"
+                            }},
+                            beginAtZero: true,
                         }},
                         y: {{
                             title: {{
