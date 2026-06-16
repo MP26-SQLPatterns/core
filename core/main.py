@@ -21,7 +21,7 @@ from core.models import PatternType
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "tiny"
+WORKLOAD = "default"
 INCLUDE_LOOKALIKES = True
 
 
