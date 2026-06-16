@@ -117,7 +117,7 @@ class SimpleDetector(Detector):
     GLOTPARSE = False
 
     # SPACE_TO_DECAY = 4
-    TIME_TO_DECAY = 50000
+    TIME_TO_DECAY = 100000
 
     started_buckets = set()
 
