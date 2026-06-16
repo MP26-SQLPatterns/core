@@ -21,7 +21,7 @@ from core.models import PatternType
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "default"
+WORKLOAD = "tiny"
 INCLUDE_LOOKALIKES = True
 
 
@@ -41,8 +41,8 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    # detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors

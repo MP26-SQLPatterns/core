@@ -2,11 +2,10 @@ import logging
 import webbrowser
 from pathlib import Path
 from datetime import datetime
-from abc import ABC
-from abc import abstractmethod
-
-from core.models import PatternEndEvent
-from core.models import PatternEvent
+import difflib
+from collections import defaultdict
+from abc import ABC, abstractmethod
+from core.models import PatternEndEvent, PatternEvent
 
 logger = logging.getLogger("informer")
 
@@ -27,6 +26,19 @@ class StdOutInformer(Informer):
                 )
 
 
+class DashboardModel:
+    def __init__(self, events):
+        self.by_type = defaultdict(list)
+        for e in events:
+            self.by_type[e.type].append(e)
+
+    def get_types(self):
+        return self.by_type.keys()
+
+    def get_bursts(self, pattern_type):
+        return self.by_type[pattern_type]
+
+
 class DashboardInformer(Informer):
     def __init__(self, output_path: str = "dashboard.html"):
         self.output_path = Path(output_path)
@@ -43,24 +55,103 @@ class DashboardInformer(Informer):
         html = self._build_html(self._all_events)
         self.output_path.write_text(html, encoding="utf-8")
 
-        if final or not self._opened:
+        if final and not self._opened:
             webbrowser.open(self.output_path.resolve().as_uri())
             self._opened = True
 
-    def _build_html(self, events: list[PatternEndEvent]) -> str:
-        rows = []
+    def _group_events(self, events):
+        grouped = defaultdict(list)
         for e in events:
-            rows.append(f"""
-                <div class="card">
-                    <h2>{e.type.name}</h2>
-                    <p><b>Queries:</b> {len(e.records)}</p>
-                    <p><b>Start Index:</b> {e.records[0].idx}</p>
-                    <details>
-                        <summary>Show Queries</summary>
-                        <pre>{self._format_queries(e)}</pre>
-                    </details>
-                </div>
-            """)
+            grouped[e.type].append(e)
+        return grouped
+
+    def _enrich_event(self, event):
+        start = event.records[0].timestamp
+        end = event.records[-1].timestamp
+
+        return {
+            "type": event.type.name,
+            "size": len(event.records),
+            "start_idx": event.records[0].idx,
+            "start_time": start,
+            "end_time": end,
+            "duration": end - start,
+            "records": event.records,
+        }
+
+    def _diff_sql(self, a: str, b: str) -> str:
+        diff = difflib.ndiff(a.split(), b.split())
+
+        html = []
+        for token in diff:
+            if token.startswith("+ "):
+                html.append(f'<span style="background:#c8f7c5"> {token[2:]} </span>')
+            elif token.startswith("- "):
+                html.append(f'<span style="background:#f7c5c5"> {token[2:]} </span>')
+            elif token.startswith("  "):
+                html.append(token[2:])
+        return " ".join(html)
+
+    def _format_queries(self, event: PatternEndEvent) -> str:
+        return "\n\n".join(
+            f"-- Query {i}\n{r.sql}" for i, r in enumerate(event.records)
+        )
+
+    def _format_queries_diff(self, event: PatternEndEvent) -> str:
+        records = event.records
+        out = []
+
+        for i in range(len(records)):
+            sql = records[i].sql
+
+            if i > 0:
+                prev = records[i - 1].sql
+                sql = self._diff_sql(prev, sql)
+
+            out.append(f"-- Query {i}\n{sql}")
+
+        return "\n\n".join(out)
+
+    def _render_burst(self, e):
+        start = e.records[0].timestamp
+        end = e.records[-1].timestamp
+        duration = end - start
+
+        return f"""
+            <div class="card">
+                <p><b>Size:</b> {len(e.records)} log records</p>
+                <p><b>Duration:</b> {duration} logical timesteps </p>
+                <p><b>Start idx:</b> {e.records[0].idx}</p>
+
+                <details>
+                    <summary>Queries</summary>
+                    <pre>{self._format_queries_diff(e)}</pre>
+                </details>
+            </div>
+        """
+
+    def _render_pattern_section(self, pattern_type, bursts):
+        cards = []
+
+        for b in bursts:
+            cards.append(self._render_burst(b))
+
+        return f"""
+            <section>
+                <h2>{pattern_type.name} ({len(bursts)} bursts)</h2>
+                {''.join(cards)}
+            </section>
+        """
+
+    def _build_html(self, events):
+        model = DashboardModel(events)
+
+        sections = []
+
+        for pattern_type in model.get_types():
+            bursts = model.get_bursts(pattern_type)
+
+            sections.append(self._render_pattern_section(pattern_type, bursts))
 
         return f"""
         <html>
@@ -87,17 +178,10 @@ class DashboardInformer(Informer):
                     padding: 10px;
                     overflow-x: auto; 
                 }}
-            </style>
-        </head>
+            </style></head>
         <body>
-            <h1>Detected Antipatterns</h1>
-            <p>Generated at {datetime.now()}</p>
-            {''.join(rows)}
+            <h1>Antipattern Dashboard</h1>
+            {''.join(sections)}
         </body>
         </html>
         """
-
-    def _format_queries(self, event: PatternEndEvent) -> str:
-        return "\n\n".join(
-            f"-- Query {i}\n{r.sql}" for i, r in enumerate(event.records)
-        )
