@@ -95,5 +95,5 @@ class NotMergingSelectionPredicatesGlotDetector(SimpleDetector):
     PATTERN_DETECTOR = PatternDetector.NotMergingSelectionPredicatesGlot
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
     MINIMUM_PATTERN_LEN = 6
-    DETECTION_THRESHOLD = 5
+    SEND_START_EVENT_THRESHOLD = 5
     GLOTPARSE = True
