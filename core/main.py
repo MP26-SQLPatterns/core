@@ -6,6 +6,7 @@ from pathlib import Path
 import tqdm
 
 from core.check.claude_checker import ClaudeGroundTruthChecker
+from core.correct.rewriter import Rewriters
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
@@ -50,6 +51,8 @@ def main():
         if detector.PATTERN_TYPE is not None
     }
 
+    rewriters = Rewriters()
+
     pattern_storage = PatternStorage(3)
     informer = DashboardInformer(storage=pattern_storage)
 
@@ -77,6 +80,8 @@ def main():
             pattern_storage.record(event)
         all_events.extend(events)
     informer.inform(current_events, final=True)
+    rewritten = rewriters.rewrite(all_events)
+    print(rewritten)
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
