@@ -6,6 +6,7 @@ from pathlib import Path
 import tqdm
 
 from core.check.claude_checker import ClaudeGroundTruthChecker
+from core.correct.rewriter import Rewriters
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
@@ -40,14 +41,15 @@ def main():
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
+    #detector_orchestrator.load_detector(LoopToJoinDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
+    #detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     informer = StdOutInformer()
+    rewriters = Rewriters()
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
@@ -66,10 +68,14 @@ def main():
         events_per_detector[detector].extend(events)
     informer.inform(current_events)
 
+    
+
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
         all_events.extend(events)
+    rewritten = rewriters.rewrite(all_events)
+    print(rewritten)
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
 

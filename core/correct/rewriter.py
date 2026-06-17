@@ -4,14 +4,14 @@ import re
 import sqlglot
 import sqlglot.expressions as expressions
 
+from core.detect.simple_detector import simple_detector
 from core.models import PatternEvent
 from schema.tpch import relationship_keys
 
 
 class Rewriter:
-    def rewrite(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> str:
         raise NotImplementedError
-
 
 class LTJRewriter(Rewriter):
     TABLE_NAME_REGEX = pattern = re.compile(r"(?is)^(.*?)\bFROM\s+([A-Za-z_][A-Za-z0-9_.$]*)(.*?\bWHERE\b.*)$")
@@ -30,7 +30,7 @@ class LTJRewriter(Rewriter):
 
         return keys
 
-    def rewrite(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> str:
         initial_record = event.records[0].sql
         second_record = event.records[1].sql
 
@@ -82,3 +82,31 @@ class LTJRewriter(Rewriter):
         transformed = transformed.where(parsed_first_record.args["where"].this, append=True)
 
         return transformed.sql()
+    
+
+class MPPRewriter(Rewriter):
+    def rewrite_pattern(self, event: PatternEvent) -> str:
+        final_clause_set = set()
+        for record in event.records:
+            final_clause_set = final_clause_set.union(simple_detector.extract_clause_set(record.sql, "SELECT"))
+
+        parsed_first_record = sqlglot.parse_one(event.records[0].sql)
+
+        transformed = parsed_first_record.select(*final_clause_set, append=False, copy=False)
+
+        return transformed.sql()
+
+
+class Rewriters:
+    rewriters = {"LJ": LTJRewriter(), "MPP": MPPRewriter()}
+
+    def rewrite(self, events: list[PatternEvent]) -> list[str|None]:
+        def check_and_rewrite(event: PatternEvent) -> str | None:
+            if event.type in self.rewriters:
+                return self.rewriters[event.type].rewrite_pattern(event)
+            else:
+                print(f"Rewriter: event type {event.type} not implemented")
+                return None
+
+
+        return [check_and_rewrite(event) for event in events]
