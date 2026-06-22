@@ -3,23 +3,19 @@ from datetime import datetime
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
+from core.detect.simple_detector.simple_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
 
+_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING")
 
-def _query_static_signature(sql: str) -> str:
+def _query_static_signature(record: LogRecord) -> str:
     """Return a normalized string that contains the clauses that must be exact matches."""
-    from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
-    group_by_part = " | ".join(
-        sorted(simple_detector.extract_clause_set(sql, "GROUP BY"))
-    )
-    order_by_part = " | ".join(
-        sorted(simple_detector.extract_clause_set(sql, "ORDER BY"))
-    )
-    having_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "HAVING")))
-
-    return f"FROM:{from_part}::GROUP BY:{group_by_part}::ORDER BY:{order_by_part}::HAVING:{having_part}"
-
+    parts = []
+    for clause in _STATIC_CLAUSES:
+        value = " | ".join(sorted(cached_extract_clause_set(record, clause)))
+        parts.append(f"{clause}:{value}")
+    return "::".join(parts)
 
 # REGEX
 DECOMPOSED_RANGE_REGEX = re.compile(
@@ -182,15 +178,24 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
     def compute_hash(self, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record"""
-        sql = log_record.sql.replace("\n", " ")
-        return hash(_query_static_signature(sql))
+        return hash(_query_static_signature(log_record))
+
+    def _base_clauses(self, clause: str) -> frozenset[str]:
+        """Return cached clause set for the current base entry"""
+        if clause not in self.cached_clauses:
+            self.cached_clauses[clause] = cached_extract_clause_set(self.entries[-1], clause)
+        return self.cached_clauses[clause]
 
     def matches(self, query: LogRecord):
         if not self.entries:
             return True
 
-        base = remove_newlines(self.entries[-1].sql)
-        current_query = remove_newlines(query.sql)
+        for clause in _STATIC_CLAUSES:
+            if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
+                return False
+            
+        base_sql = self.entries[-1].sql.replace("\n", " ")
+        current_sql = query.sql.replace("\n", " ")
 
         clauses_to_compare_for_exact_match = [
             "FROM",
@@ -199,20 +204,11 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
             "HAVING",
         ]
 
-        for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(
-                current_query, clause
-            ) != simple_detector.extract_clause_set(base, clause):
-                return False
-
-        range_subpattern, list_subpattern, group_subpattern = False, False, False
-        range_subpattern = is_range_subpattern(current_query, base)
-        list_subpattern = is_list_subpattern(current_query, base)
-        group_subpattern = is_group_subpattern(current_query, base)
-
-        is_msp = range_subpattern or list_subpattern or group_subpattern
-
-        return is_msp
+        range_subpattern = is_range_subpattern(current_sql, base_sql)
+        list_subpattern = is_list_subpattern(current_sql, base_sql)
+        group_subpattern = is_group_subpattern(current_sql, base_sql)
+ 
+        return range_subpattern or list_subpattern or group_subpattern
 
 
 class NotMergingSelectionPredicatesDetector(SimpleDetector):

@@ -10,6 +10,8 @@ from core.models import PatternEndEvent
 from core.models import PatternEvent
 from core.models import PatternStartEvent
 
+USE_HASH = True
+
 #### REGEX ####
 
 CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
@@ -87,6 +89,8 @@ class Bucket:
             None  # Hash of the static part of the query pattern.
             # None means the bucket does not yet have established a hash, e.g., when there is only the +1 query of a loop to join pattern.
         )
+        # pre-extract clause sets from the last entry added to the bucket; avoids reparsing the same SQL string multiple every time
+        self.cached_clauses: dict[str, frozenset[str]] = {}
 
     @abstractmethod
     def matches(self, query) -> bool:
@@ -95,6 +99,7 @@ class Bucket:
     def add(self, record):
         self.entries.append(record)
         self.last_updated = record.timestamp
+        self.cached_clauses = {}
 
     def compute_hash(self, log_record: LogRecord) -> int | None:
         return None
@@ -107,9 +112,7 @@ class SimpleDetector(Detector):
             list[LogRecord]
         )
         self.buckets = OrderedDict()
-        self._hash_index: dict[int, list] = defaultdict(
-            list
-        )  # Buckets whose hash is None are not in this index and checked linearly.
+        self._hash_index: dict[int, list] = defaultdict(list)
         self.enable_incomplete_knowledge = enable_incomplete_knowledge
 
     # subclasses must define these
@@ -182,11 +185,19 @@ class SimpleDetector(Detector):
         _dummy_bucket = self.BUCKET_CLASS()
         query_hash = _dummy_bucket.compute_hash(log_record)
 
-        # find matching bucket: iterate in most-recently-used order
-        for key, b in self._candidate_buckets(query_hash):
-            if b.matches(log_record):
-                matched_key = key
-                break
+        if USE_HASH:
+            # find matching bucket: iterate in most-recently-used order
+            for key, b in self._candidate_buckets(query_hash):
+                if b.matches(log_record):
+                    matched_key = key
+                    break
+
+        if not USE_HASH:
+            # find matching bucket: iterate in most-recently-used order
+            for key, b in self.buckets.items():
+                if b.matches(log_record):
+                    matched_key = key
+                    break
 
         # update buckets
         if matched_key is not None:
@@ -198,7 +209,7 @@ class SimpleDetector(Detector):
             )  # last=False moves matched key to the front
 
             # establish the bucket's hash lazily
-            if bucket.hash is None:
+            if USE_HASH and bucket.hash is None:
                 new_hash = bucket.compute_hash(log_record)
                 if new_hash is not None:
                     bucket.hash = new_hash
@@ -228,10 +239,11 @@ class SimpleDetector(Detector):
                 self.buckets.move_to_end(
                     key, last=False
                 )  # last=False moves matched key to the front
-                initial_hash = bucket.compute_hash(log_record)
-                if initial_hash is not None:
-                    bucket.hash = initial_hash
-                    self._index_bucket(key, bucket)
+                if USE_HASH:
+                    initial_hash = bucket.compute_hash(log_record)
+                    if initial_hash is not None:
+                        bucket.hash = initial_hash
+                        self._index_bucket(key, bucket)
 
         return events
 
@@ -242,6 +254,8 @@ class SimpleDetector(Detector):
                 events.append(
                     PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
                 )
+            for record in b.entries:
+                evict_clause_cache(record)
         return events
 
 
@@ -266,3 +280,23 @@ def extract_clause_set(query: str, clause: str) -> set[str]:
         content = match.group(config["group"])
     parts = re.split(config["split"], content.strip(), flags=re.IGNORECASE)
     return {part.strip() for part in parts if part.strip()}
+
+
+#### Per-record clause cache ####
+_clause_cache: dict[tuple[int, str], frozenset[str]] = {}
+
+
+def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str]:
+    """Like extract_clause_set but memoised on the record's identity."""
+    key = (id(record), clause)
+    if key not in _clause_cache:
+        sql = record.sql.replace("\n", " ")
+        _clause_cache[key] = frozenset(extract_clause_set(sql, clause))
+    return _clause_cache[key]
+
+
+def evict_clause_cache(record: "LogRecord") -> None:
+    """Remove all cached clause sets for a record."""
+    rid = id(record)
+    for clause in list(CLAUSE_CONFIG):
+        _clause_cache.pop((rid, clause), None)

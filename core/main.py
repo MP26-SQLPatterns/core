@@ -25,6 +25,7 @@ WORKLOAD = "default"
 INCLUDE_LOOKALIKES = True
 
 
+
 def setup_logging(level: int = logging.DEBUG) -> None:
     logging.basicConfig(
         level=level,
@@ -40,8 +41,8 @@ def main():
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    # detector_orchestrator.load_detector(LoopToJoinDetector())
+    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
