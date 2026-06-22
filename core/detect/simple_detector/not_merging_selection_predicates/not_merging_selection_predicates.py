@@ -13,10 +13,9 @@ _STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING") #TODO: add SELECT h
 
 
 def _query_static_signature(record: LogRecord) -> str:
-    """Return a normalized string that contains the clauses that must be exact matches.
-    Add the user id as well"""
+    """Return a normalized string that contains the clauses that must be exact matches."""
 
-    parts = [f"USER:{record.user_id}"]
+    parts = []
     for clause in _STATIC_CLAUSES:
         value = " | ".join(sorted(cached_extract_clause_set(record, clause)))
         parts.append(f"{clause}:{value}")

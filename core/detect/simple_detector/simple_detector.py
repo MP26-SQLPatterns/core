@@ -91,6 +91,7 @@ class Bucket:
         )
         # pre-extract clause sets from the last entry added to the bucket; avoids reparsing the same SQL string multiple every time
         self.cached_clauses: dict[str, frozenset[str]] = {}
+        self.user_id: int | None = None
 
     @abstractmethod
     def matches(self, query) -> bool:
@@ -114,6 +115,7 @@ class SimpleDetector(Detector):
         )
         self.buckets = OrderedDict()
         self._hash_index: dict[int, list] = defaultdict(list)
+        self._user_index: dict[int, list] = defaultdict(list)
         self.enable_incomplete_knowledge = enable_incomplete_knowledge
         self.started_buckets: set = set()
 
@@ -131,7 +133,7 @@ class SimpleDetector(Detector):
     # ------------------------------------------------------------------
 
     def _index_bucket(self, key, bucket: Bucket) -> None:
-        """Add a bucket to the hash index once its hash has been set."""
+        # hash index only
         if bucket.hash is not None:
             self._hash_index[bucket.hash].append(key)
 
@@ -143,20 +145,25 @@ class SimpleDetector(Detector):
                 keys_for_hash.remove(key)
                 if not keys_for_hash:
                     del self._hash_index[bucket.hash]
+        keys_for_user = self._user_index.get(bucket.user_id)
+        if keys_for_user and key in keys_for_user:
+            keys_for_user.remove(key)
+            if not keys_for_user:
+                del self._user_index[bucket.user_id]
 
-    def _candidate_buckets(self, query_hash: int | None):
-        """Yield (key, bucket) pairs that are candidates for a query."""
+    def _candidate_buckets(self, query_hash: int | None, user_id: int):
+        candidate_keys = self._user_index.get(user_id, [])
         if query_hash is not None:
-            # yield hashed candidates first ((O(1) lookup))
             for key in list(self._hash_index.get(query_hash, [])):
+                if key in self.buckets and self.buckets[key].user_id == user_id:
+                    yield key, self.buckets[key]
+            for key in list(candidate_keys):
+                if key in self.buckets and self.buckets[key].hash is None:
+                    yield key, self.buckets[key]
+        else:
+            for key in list(candidate_keys):
                 if key in self.buckets:
                     yield key, self.buckets[key]
-            # then yield un-hashed buckets (e.g., loop-to-join buckets with only the +1 query)
-            for key, b in list(self.buckets.items()):
-                if b.hash is None:
-                    yield key, b
-        else:
-            yield from self.buckets.items()
 
     # ------------------------------------------------------------------
     # Main event-handling loop
@@ -173,9 +180,7 @@ class SimpleDetector(Detector):
                 if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                     events.append(
                         PatternEndEvent(
-                            id=b.id,
-                            type=self.PATTERN_TYPE,
-                            records=b.entries,
+                            id=b.id, type=self.PATTERN_TYPE, records=b.entries
                         )
                     )
                 self.started_buckets.discard(b.id)
@@ -184,43 +189,31 @@ class SimpleDetector(Detector):
                     evict_clause_cache(record)
                 self.buckets.pop(key)
             else:
-                break  # stop early
-
-        # ------ compute hash for the incoming query ------
-        query_hash = self.BUCKET_CLASS.compute_hash(log_record)
+                break
 
         # ------ find matching bucket ------
-        # Iterate candidates in most-recently-used order
+        query_hash = self.BUCKET_CLASS.compute_hash(log_record)
         if USE_HASH:
-            # find matching bucket: iterate in most-recently-used order
-            for key, b in self._candidate_buckets(query_hash):
+            for key, b in self._candidate_buckets(query_hash, log_record.user_id):
                 if b.matches(log_record):
                     matched_key = key
                     break
-
-        if not USE_HASH:
-            # find matching bucket: iterate in most-recently-used order
+        else:
             for key, b in self.buckets.items():
                 if b.matches(log_record):
                     matched_key = key
                     break
 
-        # ------ update buckets ------
+        # ------ update or create ------
         if matched_key is not None:
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
-            # move bucket to front
-            self.buckets.move_to_end(
-                matched_key, last=False
-            )  # last=False moves matched key to the front
-
-            # establish the bucket's hash lazily
+            self.buckets.move_to_end(matched_key, last=False)
             if USE_HASH and bucket.hash is None:
                 new_hash = bucket.compute_hash(log_record)
                 if new_hash is not None:
                     bucket.hash = new_hash
                     self._index_bucket(matched_key, bucket)
-
             if self.enable_incomplete_knowledge:
                 if (
                     len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
@@ -234,25 +227,23 @@ class SimpleDetector(Detector):
                             records=bucket.entries.copy(),
                         )
                     )
-
-        # ------ no matching bucket found: create a new one ------
         else:
             bucket = self.BUCKET_CLASS()
             if bucket.matches(log_record):
                 bucket.add(log_record)
+                bucket.user_id = log_record.user_id
                 key = id(bucket)
                 self.buckets[key] = bucket
-                self.buckets.move_to_end(
-                    key, last=False
-                )  # last=False moves matched key to the front
+                self.buckets.move_to_end(key, last=False)
+                self._user_index[bucket.user_id].append(key)
                 if USE_HASH:
-                    # Attempt to hash immediately; returns None for LoopToJoin's first entry)
                     initial_hash = bucket.compute_hash(log_record)
                     if initial_hash is not None:
                         bucket.hash = initial_hash
                         self._index_bucket(key, bucket)
             else:
                 evict_clause_cache(log_record)
+
         return events
 
     def clean_up(self) -> list[PatternEvent]:

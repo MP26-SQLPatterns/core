@@ -27,7 +27,8 @@ def _mask_varying_predicate(predicate: str) -> str:
         return f"{m.group(1)} = ?"
     return predicate
 
-def _query_static_signature(sql: str) -> str:
+
+def _query_static_signature(record: LogRecord) -> str:
     """Return a normalised, masked string that is identical for all 'n'
     queries in a LoopToJoin pattern instance.
 
@@ -35,7 +36,7 @@ def _query_static_signature(sql: str) -> str:
     replaced with ``o_custkey = ?`` before hashing so that queries that
     differ only in that bound value share the same signature.
     """
-    sql = sql.replace("\n", " ")
+    sql = record.sql.replace("\n", " ")
 
     select_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "SELECT")))
     from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
@@ -51,16 +52,12 @@ class LoopToJoinBucket(simple_detector.Bucket):
         super().__init__()
 
     @classmethod
-    def compute_hash(self, log_record: LogRecord) -> int | None:
-        """Return a hash for the static part of log_record if it looks like a n query (not like a +1 query)
-        if the query's WHERE clause contains at least one plain-literal equality predicate, treat it as an 'n' query."""
+    def compute_hash(cls, log_record: LogRecord) -> int | None:
         sql = log_record.sql.replace("\n", " ")
-        where_parts = simple_detector.extract_clause_set(sql, "WHERE")
-        has_varying = any(_VARYING_PREDICATE_RE.match(p.strip()) for p in where_parts)
-        if not has_varying:
+        from_tables = simple_detector.extract_clause_set(sql, "FROM")
+        if len(from_tables) < 2:
             return None
-
-        return hash(_query_static_signature(sql))
+        return hash(_query_static_signature(log_record))
 
     # ------------------------------------------------------------------
     # Schema-level matching (unchanged from original)
