@@ -6,9 +6,23 @@ from core.detect.simple_detector.simple_detector import SimpleDetector
 from core.models import LogRecord
 from core.models import PatternType
 
-# REGEX
 
-BROKEN_RANGE_REGEX = re.compile(
+def _query_static_signature(sql: str) -> str:
+    """Return a normalized string that contains the clauses that must be exact matches."""
+    from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
+    group_by_part = " | ".join(
+        sorted(simple_detector.extract_clause_set(sql, "GROUP BY"))
+    )
+    order_by_part = " | ".join(
+        sorted(simple_detector.extract_clause_set(sql, "ORDER BY"))
+    )
+    having_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "HAVING")))
+
+    return f"FROM:{from_part}::GROUP BY:{group_by_part}::ORDER BY:{order_by_part}::HAVING:{having_part}"
+
+
+# REGEX
+DECOMPOSED_RANGE_REGEX = re.compile(
     r"""
     (?P<col>\w+)\s*
     (?P<op1>>=|<=|>|<)\s*
@@ -21,7 +35,7 @@ BROKEN_RANGE_REGEX = re.compile(
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
-BROKEN_LIST_REGEX = re.compile(
+DECOMPOSED_LIST_REGEX = re.compile(
     r"""
     \bWHERE\b
     .*?
@@ -34,7 +48,7 @@ BROKEN_LIST_REGEX = re.compile(
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
-BROKEN_GROUP_REGEX = re.compile(
+DECOMPOSED_GROUP_REGEX = re.compile(
     r"""
     (?P<col1>[\w.]+)\s*
     =\s*w
@@ -49,7 +63,7 @@ BROKEN_GROUP_REGEX = re.compile(
 
 
 def extract_date_range(sql: str):
-    match = BROKEN_RANGE_REGEX.search(sql)
+    match = DECOMPOSED_RANGE_REGEX.search(sql)
     if not match:
         return None
 
@@ -66,7 +80,7 @@ def extract_date_range(sql: str):
 
 
 def extract_list_literal(sql: str):
-    match = BROKEN_LIST_REGEX.search(sql)
+    match = DECOMPOSED_LIST_REGEX.search(sql)
     if not match:
         return None
 
@@ -81,7 +95,7 @@ def extract_list_literal(sql: str):
 
 
 def extract_group_literal(sql: str):
-    match = BROKEN_GROUP_REGEX.search(sql)
+    match = DECOMPOSED_GROUP_REGEX.search(sql)
     if not match:
         return None
 
@@ -166,6 +180,11 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
+    def compute_hash(self, log_record: LogRecord) -> int | None:
+        """Return a hash for the static part of log_record"""
+        sql = log_record.sql.replace("\n", " ")
+        return hash(_query_static_signature(sql))
+
     def matches(self, query: LogRecord):
         if not self.entries:
             return True
@@ -181,9 +200,9 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
-                base, clause
-            ):
+            if simple_detector.extract_clause_set(
+                current_query, clause
+            ) != simple_detector.extract_clause_set(base, clause):
                 return False
 
         range_subpattern, list_subpattern, group_subpattern = False, False, False
