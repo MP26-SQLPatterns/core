@@ -12,9 +12,7 @@ from core.models import PatternStartEvent
 
 #### REGEX ####
 
-CLAUSE_BOUNDARY = (
-    r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
-)
+CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
 
 SELECT_REGEX = re.compile(
     r"\bSELECT\b\s*(?P<select>.*?)(?=\bFROM\b)",
@@ -85,6 +83,10 @@ class Bucket:
         self.entries = []
         self.last_updated = None
         self.id = id if id else str(uuid4())
+        self.hash: int | None = (
+            None  # Hash of the static part of the query pattern.
+            # None means the bucket does not yet have established a hash, e.g., when there is only the +1 query of a loop to join pattern.
+        )
 
     @abstractmethod
     def matches(self, query) -> bool:
@@ -94,12 +96,20 @@ class Bucket:
         self.entries.append(record)
         self.last_updated = record.timestamp
 
+    def compute_hash(self, log_record: LogRecord) -> int | None:
+        return None
+
 
 class SimpleDetector(Detector):
     def __init__(self, enable_incomplete_knowledge=False):
         super().__init__()
-        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
+        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
+            list[LogRecord]
+        )
         self.buckets = OrderedDict()
+        self._hash_index: dict[int, list] = defaultdict(
+            list
+        )  # Buckets whose hash is None are not in this index and checked linearly.
         self.enable_incomplete_knowledge = enable_incomplete_knowledge
 
     # subclasses must define these
@@ -112,6 +122,35 @@ class SimpleDetector(Detector):
     TIME_TO_DECAY = 100000
 
     started_buckets = set()
+
+    def _index_bucket(self, key, bucket: Bucket) -> None:
+        """Add a bucket to the hash index once its hash has been set."""
+        if bucket.hash is not None:
+            self._hash_index[bucket.hash].append(key)
+
+    def _remove_bucket_from_index(self, key, bucket: Bucket) -> None:
+        """Remove a bucket from the hash index."""
+        if bucket.hash is not None:
+            keys_for_hash = self._hash_index.get(bucket.hash)
+            if keys_for_hash and key in keys_for_hash:
+                keys_for_hash.remove(key)
+                if not keys_for_hash:
+                    del self._hash_index[bucket.hash]
+
+    def _candidate_buckets(self, query_hash: int | None):
+        """Yield (key, bucket) pairs that are candidates for a query."""
+        if query_hash is not None:
+            # yield hashed candidates first ((O(1) lookup))
+            for key in list(self._hash_index.get(query_hash, [])):
+                if key in self.buckets:
+                    yield key, self.buckets[key]
+            # then yield un-hashed buckets (e.g., loop-to-join buckets with only the +1 query)
+            for key, b in self.buckets.items():
+                if b.hash is None:
+                    yield key, b
+        # yield all buckets when the query hash is None
+        else:
+            yield from self.buckets.items()
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
@@ -139,8 +178,12 @@ class SimpleDetector(Detector):
             if matched_bucket is None and b.matches(log_record):
                 matched_bucket = b
 
-        # match: read from front to back. the more recently changed buckets are in the front
-        for key, b in self.buckets.items():
+        # compute hash for incoming query
+        _dummy_bucket = self.BUCKET_CLASS()
+        query_hash = _dummy_bucket.compute_hash(log_record)
+
+        # find matching bucket: iterate in most-recently-used order
+        for key, b in self._candidate_buckets(query_hash):
             if b.matches(log_record):
                 matched_key = key
                 break
@@ -150,13 +193,29 @@ class SimpleDetector(Detector):
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
             # move bucket to front
-            self.buckets.move_to_end(matched_key, last=False)  # last=False moves matched key to the front
+            self.buckets.move_to_end(
+                matched_key, last=False
+            )  # last=False moves matched key to the front
+
+            # establish the bucket's hash lazily
+            if bucket.hash is None:
+                new_hash = bucket.compute_hash(log_record)
+                if new_hash is not None:
+                    bucket.hash = new_hash
+                    self._index_bucket(matched_key, bucket)
 
             if self.enable_incomplete_knowledge:
-                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
+                if (
+                    len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
+                    and bucket.id not in self.started_buckets
+                ):
                     self.started_buckets.add(bucket.id)
                     events.append(
-                        PatternStartEvent(id=bucket.id, type=self.PATTERN_TYPE, records=bucket.entries.copy())
+                        PatternStartEvent(
+                            id=bucket.id,
+                            type=self.PATTERN_TYPE,
+                            records=bucket.entries.copy(),
+                        )
                     )
 
         # no matching bucket was found; create a new one
@@ -166,7 +225,13 @@ class SimpleDetector(Detector):
                 bucket.add(log_record)
                 key = id(bucket)
                 self.buckets[key] = bucket
-                self.buckets.move_to_end(key, last=False)  # last=False moves matched key to the front
+                self.buckets.move_to_end(
+                    key, last=False
+                )  # last=False moves matched key to the front
+                initial_hash = bucket.compute_hash(log_record)
+                if initial_hash is not None:
+                    bucket.hash = initial_hash
+                    self._index_bucket(key, bucket)
 
         return events
 
@@ -174,7 +239,9 @@ class SimpleDetector(Detector):
         events = []
         for b in self.buckets.values():
             if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
+                events.append(
+                    PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
+                )
         return events
 
 

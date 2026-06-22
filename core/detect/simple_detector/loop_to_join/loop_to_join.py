@@ -8,10 +8,46 @@ from schema.tpch import RELATIONSHIPS
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
 
+# Matches a single '=' predicate whose RHS is a plain literal (number or
+# quoted string), e.g.  "o_custkey = 120114"  or  "status = 'F'"
+# Group 1 = column name (with optional table qualifier)
+# Group 2 = the literal value
+_VARING_PREDICATE_RE = re.compile(
+     r"^([\w.]+)\s*=\s*(\d+|'[^']*')$",
+    re.IGNORECASE,
+)
+
+def _mask_varying_predicate(predicate: str) -> str:
+    """Replace the literal value in a simple equality predicate with a placeholder (?)"""
+    m = _VARING_PREDICATE_RE.match(predicate.strip())
+    if m:
+        return f"{m.group(1)} = ?"
+    return predicate
+
+def _query_static_signature(sql: str) -> str:
+    """Return a normalized, masked string that is identical for all n queries in a Loop to Join pattern instance."""
+
+    select_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "SELECT")))
+    from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
+ 
+    raw_where = simple_detector.extract_clause_set(sql, "WHERE")
+    masked_where = " | ".join(sorted(_mask_varying_predicate(p) for p in raw_where))
+ 
+    return f"SELECT:{select_part}::FROM:{from_part}::WHERE:{masked_where}"
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
+
+    def compute_hash(self, log_record: LogRecord) -> int | None:
+        """Return a hash for the static part of log_record if it looks like a n query (not like a +1 query)
+        if the query's WHERE clause contains at least one plain-literal equality predicate, treat it as an 'n' query."""
+        sql = log_record.sql.replace("\n", " ")
+        where_parts = simple_detector.extract_clause_set(sql, "WHERE")
+        has_varying = any(_VARING_PREDICATE_RE.match(p.strip()) for p in where_parts)
+        if not has_varying:
+            return None
+        return hash(_query_static_signature(sql))
 
     def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationsships that look like this:
