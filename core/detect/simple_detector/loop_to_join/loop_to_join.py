@@ -6,34 +6,45 @@ from core.models import LogRecord
 from core.models import PatternType
 from schema.tpch import RELATIONSHIPS
 
-RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
+RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
+    (r.target, r.source) for r in RELATIONSHIPS
+}
 
 # Matches a single '=' predicate whose RHS is a plain literal (number or
 # quoted string), e.g.  "o_custkey = 120114"  or  "status = 'F'"
 # Group 1 = column name (with optional table qualifier)
 # Group 2 = the literal value
-_VARING_PREDICATE_RE = re.compile(
-     r"^([\w.]+)\s*=\s*(\d+|'[^']*')$",
+_VARYING_PREDICATE_RE = re.compile(
+    r"^([\w.]+)\s*=\s*(\d+|'[^']*')$",
     re.IGNORECASE,
 )
 
+
 def _mask_varying_predicate(predicate: str) -> str:
     """Replace the literal value in a simple equality predicate with a placeholder (?)"""
-    m = _VARING_PREDICATE_RE.match(predicate.strip())
+    m = _VARYING_PREDICATE_RE.match(predicate.strip())
     if m:
         return f"{m.group(1)} = ?"
     return predicate
 
 def _query_static_signature(sql: str) -> str:
-    """Return a normalized, masked string that is identical for all n queries in a Loop to Join pattern instance."""
+    """Return a normalised, masked string that is identical for all 'n'
+    queries in a LoopToJoin pattern instance.
+
+    The varying equality predicate (e.g. ``o_custkey = <value>``) is
+    replaced with ``o_custkey = ?`` before hashing so that queries that
+    differ only in that bound value share the same signature.
+    """
+    sql = sql.replace("\n", " ")
 
     select_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "SELECT")))
     from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
- 
+
     raw_where = simple_detector.extract_clause_set(sql, "WHERE")
     masked_where = " | ".join(sorted(_mask_varying_predicate(p) for p in raw_where))
- 
+
     return f"SELECT:{select_part}::FROM:{from_part}::WHERE:{masked_where}"
+
 
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
@@ -44,23 +55,34 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if the query's WHERE clause contains at least one plain-literal equality predicate, treat it as an 'n' query."""
         sql = log_record.sql.replace("\n", " ")
         where_parts = simple_detector.extract_clause_set(sql, "WHERE")
-        has_varying = any(_VARING_PREDICATE_RE.match(p.strip()) for p in where_parts)
+        has_varying = any(_VARYING_PREDICATE_RE.match(p.strip()) for p in where_parts)
         if not has_varying:
             return None
+
         return hash(_query_static_signature(sql))
 
-    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
-        """Check for key/foreign key relationsships that look like this:
+    # ------------------------------------------------------------------
+    # Schema-level matching (unchanged from original)
+    # ------------------------------------------------------------------
+
+    def schema_match(
+        self, plus_one_query: str, first_loop_query_candidate: str
+    ) -> bool:
+        """Check for key/foreign key relationships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
         tableB_FK is a foreign key for tableA_PK"""
 
-        plus_one_query_select = simple_detector.extract_clause_set(plus_one_query, "SELECT")
+        plus_one_query_select = simple_detector.extract_clause_set(
+            plus_one_query, "SELECT"
+        )
 
         if not plus_one_query_select:
             return False
 
-        first_loop_query_candidate_where = simple_detector.extract_clause_set(first_loop_query_candidate, "WHERE")
+        first_loop_query_candidate_where = simple_detector.extract_clause_set(
+            first_loop_query_candidate, "WHERE"
+        )
         if not first_loop_query_candidate_where:
             return False
         else:
@@ -76,7 +98,10 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
                 # check if any combination of these columns from base and candidate are in RELATIONSHIPS
                 for j in plus_one_query_select:
-                    if (j, col) in RELATIONSHIP_SET and (col, value) not in RELATIONSHIP_SET:
+                    if (j, col) in RELATIONSHIP_SET and (
+                        col,
+                        value,
+                    ) not in RELATIONSHIP_SET:
                         return True
             return False
 
@@ -100,9 +125,9 @@ class LoopToJoinBucket(simple_detector.Bucket):
         clauses_to_compare_for_exact_match = ["SELECT"]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
-                base, clause
-            ):
+            if simple_detector.extract_clause_set(
+                current_query, clause
+            ) != simple_detector.extract_clause_set(base, clause):
                 return False
 
         # queries must have the same number of selection predicates in the WHERE clause
@@ -113,11 +138,18 @@ class LoopToJoinBucket(simple_detector.Bucket):
             # there must be exactly one predicate that is different, therefore there are two elements that are not in both
             if len(differences) == 2:
                 parts = [
-                    re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences
+                    re.split(
+                        r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE
+                    )
+                    for d in differences
                 ]
                 # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
-                    if parts[0][1] == "=" and parts[1][1] == "=" and parts[0][0] == parts[1][0]:
+                    if (
+                        parts[0][1] == "="
+                        and parts[1][1] == "="
+                        and parts[0][0] == parts[1][0]
+                    ):
                         return True
 
         return False

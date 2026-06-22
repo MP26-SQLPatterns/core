@@ -101,7 +101,8 @@ class Bucket:
         self.last_updated = record.timestamp
         self.cached_clauses = {}
 
-    def compute_hash(self, log_record: LogRecord) -> int | None:
+    @classmethod
+    def compute_hash(cls, log_record: LogRecord) -> int | None:
         return None
 
 
@@ -114,6 +115,7 @@ class SimpleDetector(Detector):
         self.buckets = OrderedDict()
         self._hash_index: dict[int, list] = defaultdict(list)
         self.enable_incomplete_knowledge = enable_incomplete_knowledge
+        self.started_buckets: set = set()
 
     # subclasses must define these
     BUCKET_CLASS = None
@@ -124,7 +126,9 @@ class SimpleDetector(Detector):
     # SPACE_TO_DECAY = 4
     TIME_TO_DECAY = 100000
 
-    started_buckets = set()
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
 
     def _index_bucket(self, key, bucket: Bucket) -> None:
         """Add a bucket to the hash index once its hash has been set."""
@@ -151,19 +155,20 @@ class SimpleDetector(Detector):
             for key, b in self.buckets.items():
                 if b.hash is None:
                     yield key, b
-        # yield all buckets when the query hash is None
         else:
             yield from self.buckets.items()
 
+    # ------------------------------------------------------------------
+    # Main event-handling loop
+    # ------------------------------------------------------------------
+
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
         events = []
-        matched_bucket = None
         matched_key = None
 
-        # bucket decay
+        # ------ bucket decay ------
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
-            # send events
             if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
                 if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
                     events.append(
@@ -174,17 +179,18 @@ class SimpleDetector(Detector):
                         )
                     )
                 self.started_buckets.discard(b.id)
+                self._remove_bucket_from_index(key, b)
+                for record in b.entries:
+                    evict_clause_cache(record)
                 self.buckets.pop(key)
             else:
                 break  # stop early
 
-            if matched_bucket is None and b.matches(log_record):
-                matched_bucket = b
+        # ------ compute hash for the incoming query ------
+        query_hash = self.BUCKET_CLASS.compute_hash(log_record)
 
-        # compute hash for incoming query
-        _dummy_bucket = self.BUCKET_CLASS()
-        query_hash = _dummy_bucket.compute_hash(log_record)
-
+        # ------ find matching bucket ------
+        # Iterate candidates in most-recently-used order
         if USE_HASH:
             # find matching bucket: iterate in most-recently-used order
             for key, b in self._candidate_buckets(query_hash):
@@ -199,7 +205,7 @@ class SimpleDetector(Detector):
                     matched_key = key
                     break
 
-        # update buckets
+        # ------ update buckets ------
         if matched_key is not None:
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
@@ -229,7 +235,7 @@ class SimpleDetector(Detector):
                         )
                     )
 
-        # no matching bucket was found; create a new one
+        # ------ no matching bucket found: create a new one ------
         else:
             bucket = self.BUCKET_CLASS()
             if bucket.matches(log_record):
@@ -240,6 +246,7 @@ class SimpleDetector(Detector):
                     key, last=False
                 )  # last=False moves matched key to the front
                 if USE_HASH:
+                    # Attempt to hash immediately; returns None for LoopToJoin's first entry)
                     initial_hash = bucket.compute_hash(log_record)
                     if initial_hash is not None:
                         bucket.hash = initial_hash
@@ -282,7 +289,12 @@ def extract_clause_set(query: str, clause: str) -> set[str]:
     return {part.strip() for part in parts if part.strip()}
 
 
-#### Per-record clause cache ####
+# ---------------------------------------------------------------------------
+# Per-record clause cache
+# ---------------------------------------------------------------------------
+# Maps (record_id, clause_name) -> frozenset[str] so that each clause is
+# extracted at most once per LogRecord, regardless of how many buckets call
+# extract_clause_set on the same SQL string.
 _clause_cache: dict[tuple[int, str], frozenset[str]] = {}
 
 

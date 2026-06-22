@@ -25,6 +25,7 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
+    @classmethod
     def compute_hash(self, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record"""
         sql = log_record.sql.replace("\n", " ")

@@ -7,7 +7,10 @@ from core.detect.simple_detector.simple_detector import cached_extract_clause_se
 from core.models import LogRecord
 from core.models import PatternType
 
-_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING")
+# Clauses that must be identical across all members of a pattern instance.
+# These form both the bucket hash and the fast-path equality check in matches().
+_STATIC_CLAUSES = ("SELECT", "FROM", "GROUP BY", "ORDER BY", "HAVING")
+
 
 def _query_static_signature(record: LogRecord) -> str:
     """Return a normalized string that contains the clauses that must be exact matches."""
@@ -17,7 +20,11 @@ def _query_static_signature(record: LogRecord) -> str:
         parts.append(f"{clause}:{value}")
     return "::".join(parts)
 
-# REGEX
+
+# ---------------------------------------------------------------------------
+# REGEX helpers 
+# ---------------------------------------------------------------------------
+
 DECOMPOSED_RANGE_REGEX = re.compile(
     r"""
     (?P<col>\w+)\s*
@@ -168,46 +175,46 @@ def is_group_subpattern(current_sql: str, base_sql: str):
     return True
 
 
-def remove_newlines(query: str) -> str:
-    return query.replace("\n", " ")
+# ---------------------------------------------------------------------------
+# Bucket
+# ---------------------------------------------------------------------------
 
 
 class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    def compute_hash(self, log_record: LogRecord) -> int | None:
+    @classmethod
+    def compute_hash(cls, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record"""
         return hash(_query_static_signature(log_record))
 
     def _base_clauses(self, clause: str) -> frozenset[str]:
         """Return cached clause set for the current base entry"""
+    
         if clause not in self.cached_clauses:
-            self.cached_clauses[clause] = cached_extract_clause_set(self.entries[-1], clause)
+            self.cached_clauses[clause] = cached_extract_clause_set(
+                self.entries[-1], clause
+            )
         return self.cached_clauses[clause]
 
-    def matches(self, query: LogRecord):
+    def matches(self, query: LogRecord) -> bool:
         if not self.entries:
             return True
 
+        # --- Fast path: static-clause equality check using cached sets -------
         for clause in _STATIC_CLAUSES:
             if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
                 return False
-            
+
+        # --- Slow path: subpattern checks (regex-heavy) ----------------------
         base_sql = self.entries[-1].sql.replace("\n", " ")
         current_sql = query.sql.replace("\n", " ")
-
-        clauses_to_compare_for_exact_match = [
-            "FROM",
-            "GROUP BY",
-            "ORDER BY",
-            "HAVING",
-        ]
 
         range_subpattern = is_range_subpattern(current_sql, base_sql)
         list_subpattern = is_list_subpattern(current_sql, base_sql)
         group_subpattern = is_group_subpattern(current_sql, base_sql)
- 
+
         return range_subpattern or list_subpattern or group_subpattern
 
 
