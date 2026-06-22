@@ -22,7 +22,7 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
-INCLUDE_LOOKALIKES = True
+INCLUDE_LOOKALIKES = False
 
 
 

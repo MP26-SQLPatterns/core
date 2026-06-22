@@ -10,12 +10,8 @@ RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
     (r.target, r.source) for r in RELATIONSHIPS
 }
 
-# Matches a single '=' predicate whose RHS is a plain literal (number or
-# quoted string), e.g.  "o_custkey = 120114"  or  "status = 'F'"
-# Group 1 = column name (with optional table qualifier)
-# Group 2 = the literal value
 _VARYING_PREDICATE_RE = re.compile(
-    r"^([\w.]+)\s*=\s*(\d+|'[^']*')$",
+    r"^([\w.]+)\s*=\s*(\d*)$",
     re.IGNORECASE,
 )
 
@@ -29,13 +25,7 @@ def _mask_varying_predicate(predicate: str) -> str:
 
 
 def _query_static_signature(record: LogRecord) -> str:
-    """Return a normalised, masked string that is identical for all 'n'
-    queries in a LoopToJoin pattern instance.
-
-    The varying equality predicate (e.g. ``o_custkey = <value>``) is
-    replaced with ``o_custkey = ?`` before hashing so that queries that
-    differ only in that bound value share the same signature.
-    """
+    """Return a normalised, masked string that is identical for all 'n' queries in a LoopToJoin pattern instance."""
     sql = record.sql.replace("\n", " ")
 
     select_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "SELECT")))
@@ -104,36 +94,26 @@ class LoopToJoinBucket(simple_detector.Bucket):
             return False
 
     def matches(self, query: LogRecord):
-        # bucket cannot be empty
         if not self.entries:
             return True
 
-        # the base is the query LAST added to the bucket
+        # reject single-table queries (+1 queries) — they never join a bucket
+        sql = query.sql.replace("\n", " ")
+        if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
+            return False
+
         base = self.entries[-1].sql.replace("\n", " ")
-        current_query = query.sql.replace("\n", " ")
 
-        # CASE 1: only the +1 query is in the bucket
-        if len(self.entries) == 1:
-            # check that base has a Primary Key of some table or * in the select statement
-            matches = self.schema_match(base, current_query)
-            return matches
-
-        # CASE 2:
-        # after we have found the +1 query and the first of the n queries
-        clauses_to_compare_for_exact_match = ["SELECT"]
-
-        for clause in clauses_to_compare_for_exact_match:
+        for clause in ["SELECT"]:
             if simple_detector.extract_clause_set(
-                current_query, clause
+                sql, clause
             ) != simple_detector.extract_clause_set(base, clause):
                 return False
 
-        # queries must have the same number of selection predicates in the WHERE clause
-        sel_current_query = simple_detector.extract_clause_set(current_query, "WHERE")
+        sel_current = simple_detector.extract_clause_set(sql, "WHERE")
         sel_base = simple_detector.extract_clause_set(base, "WHERE")
-        if len(sel_current_query) == len(sel_base):
-            differences = sel_current_query.symmetric_difference(sel_base)
-            # there must be exactly one predicate that is different, therefore there are two elements that are not in both
+        if len(sel_current) == len(sel_base):
+            differences = sel_current.symmetric_difference(sel_base)
             if len(differences) == 2:
                 parts = [
                     re.split(
@@ -141,7 +121,6 @@ class LoopToJoinBucket(simple_detector.Bucket):
                     )
                     for d in differences
                 ]
-                # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
                     if (
                         parts[0][1] == "="
@@ -154,7 +133,40 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
 
 class LoopToJoinDetector(SimpleDetector):
+
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
-    MINIMUM_PATTERN_LEN = 3
-    SEND_START_EVENT_THRESHOLD = 5
+    MINIMUM_PATTERN_LEN = 8
+    SEND_START_EVENT_THRESHOLD = 8
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._plus_one_buffer: list[LogRecord] = []
+
+    def handle_query(self, log_record):
+        # buffer single-table queries as +1 candidates
+        sql = log_record.sql.replace("\n", " ")
+        if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
+            self._plus_one_buffer.append(log_record)
+            # evict old entries
+            cutoff = log_record.timestamp - self.TIME_TO_DECAY
+            self._plus_one_buffer = [
+                r for r in self._plus_one_buffer if r.timestamp >= cutoff
+            ]
+        return super().handle_query(log_record)
+
+    def on_threshold_reached(self, bucket):
+        first_n = bucket.entries[0]
+        for candidate in reversed(self._plus_one_buffer):
+            if candidate.user_id != first_n.user_id:
+                continue
+            if candidate.timestamp > first_n.timestamp:
+                continue
+            if self.schema_match_records(candidate, first_n):
+                bucket.entries.insert(0, candidate)
+                break
+
+    def schema_match_records(self, plus_one, first_n):
+        return LoopToJoinBucket().schema_match(
+            plus_one.sql.replace("\n", " "), first_n.sql.replace("\n", " ")
+        )

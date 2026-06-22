@@ -108,7 +108,7 @@ class Bucket:
 
 
 class SimpleDetector(Detector):
-    def __init__(self, enable_incomplete_knowledge=False):
+    def __init__(self, enable_incomplete_knowledge=True):
         super().__init__()
         self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
             list[LogRecord]
@@ -165,6 +165,12 @@ class SimpleDetector(Detector):
                 if key in self.buckets:
                     yield key, self.buckets[key]
 
+    def on_threshold_reached(self, bucket: Bucket) -> None:
+        """Called when a bucket reaches SEND_START_EVENT_THRESHOLD entries.
+        Subclasses can override to e.g. retroactively find a +1 query in the loop to join pattern.
+        """
+        pass
+
     # ------------------------------------------------------------------
     # Main event-handling loop
     # ------------------------------------------------------------------
@@ -220,6 +226,7 @@ class SimpleDetector(Detector):
                     and bucket.id not in self.started_buckets
                 ):
                     self.started_buckets.add(bucket.id)
+                    self.on_threshold_reached(bucket)
                     events.append(
                         PatternStartEvent(
                             id=bucket.id,
