@@ -9,12 +9,14 @@ from core.models import PatternType
 
 # Clauses that must be identical across all members of a pattern instance.
 # These form both the bucket hash and the fast-path equality check in matches().
-_STATIC_CLAUSES = ("SELECT", "FROM", "GROUP BY", "ORDER BY", "HAVING")
+_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING") #TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
 
 
 def _query_static_signature(record: LogRecord) -> str:
-    """Return a normalized string that contains the clauses that must be exact matches."""
-    parts = []
+    """Return a normalized string that contains the clauses that must be exact matches.
+    Add the user id as well"""
+
+    parts = [f"USER:{record.user_id}"]
     for clause in _STATIC_CLAUSES:
         value = " | ".join(sorted(cached_extract_clause_set(record, clause)))
         parts.append(f"{clause}:{value}")

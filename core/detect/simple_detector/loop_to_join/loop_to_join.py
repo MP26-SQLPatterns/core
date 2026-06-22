@@ -50,6 +50,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
+    @classmethod
     def compute_hash(self, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record if it looks like a n query (not like a +1 query)
         if the query's WHERE clause contains at least one plain-literal equality predicate, treat it as an 'n' query."""

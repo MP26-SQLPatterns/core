@@ -152,7 +152,7 @@ class SimpleDetector(Detector):
                 if key in self.buckets:
                     yield key, self.buckets[key]
             # then yield un-hashed buckets (e.g., loop-to-join buckets with only the +1 query)
-            for key, b in self.buckets.items():
+            for key, b in list(self.buckets.items()):
                 if b.hash is None:
                     yield key, b
         else:
@@ -251,7 +251,8 @@ class SimpleDetector(Detector):
                     if initial_hash is not None:
                         bucket.hash = initial_hash
                         self._index_bucket(key, bucket)
-
+            else:
+                evict_clause_cache(log_record)
         return events
 
     def clean_up(self) -> list[PatternEvent]:
@@ -300,7 +301,7 @@ _clause_cache: dict[tuple[int, str], frozenset[str]] = {}
 
 def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str]:
     """Like extract_clause_set but memoised on the record's identity."""
-    key = (id(record), clause)
+    key = (record.idx, clause)
     if key not in _clause_cache:
         sql = record.sql.replace("\n", " ")
         _clause_cache[key] = frozenset(extract_clause_set(sql, clause))
@@ -309,6 +310,5 @@ def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str
 
 def evict_clause_cache(record: "LogRecord") -> None:
     """Remove all cached clause sets for a record."""
-    rid = id(record)
     for clause in list(CLAUSE_CONFIG):
-        _clause_cache.pop((rid, clause), None)
+        _clause_cache.pop((record.idx, clause), None)
