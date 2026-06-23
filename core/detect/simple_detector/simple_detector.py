@@ -10,8 +10,6 @@ from core.models import PatternEndEvent
 from core.models import PatternEvent
 from core.models import PatternStartEvent
 
-USE_HASH = True
-
 #### REGEX ####
 
 CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
@@ -85,11 +83,7 @@ class Bucket:
         self.entries = []
         self.last_updated = None
         self.id = id if id else str(uuid4())
-        self.hash: int | None = (
-            None  # Hash of the static part of the query pattern.
-            # None means the bucket does not yet have established a hash, e.g., when there is only the +1 query of a loop to join pattern.
-        )
-        # pre-extract clause sets from the last entry added to the bucket; avoids reparsing the same SQL string multiple every time
+        self.hash: int | None = None
         self.cached_clauses: dict[str, frozenset[str]] = {}
         self.user_id: int | None = None
 
@@ -110,9 +104,7 @@ class Bucket:
 class SimpleDetector(Detector):
     def __init__(self, enable_incomplete_knowledge=True):
         super().__init__()
-        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
-            list[LogRecord]
-        )
+        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
         self.buckets = OrderedDict()
         self._hash_index: dict[int, list] = defaultdict(list)
         self._user_index: dict[int, list] = defaultdict(list)
@@ -125,20 +117,20 @@ class SimpleDetector(Detector):
     MINIMUM_PATTERN_LEN = None
     SEND_START_EVENT_THRESHOLD = None
 
-    # SPACE_TO_DECAY = 4
-    TIME_TO_DECAY = 100000
+    USE_BUCKET_INDICES = True
+    MAX_NUM_BUCKETS = 10
+    PARTNERED_TIME = 500        # how long a  bucket with at least 2 entries is allowed to exist without being updated
+    SINGLE_TIME = PARTNERED_TIME # how long a bucket with just 1 entry is allowed to exist without being updated
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _index_bucket(self, key, bucket: Bucket) -> None:
-        # hash index only
+    def _hash_index_bucket(self, key, bucket: Bucket) -> None:
         if bucket.hash is not None:
             self._hash_index[bucket.hash].append(key)
 
     def _remove_bucket_from_index(self, key, bucket: Bucket) -> None:
-        """Remove a bucket from the hash index."""
         if bucket.hash is not None:
             keys_for_hash = self._hash_index.get(bucket.hash)
             if keys_for_hash and key in keys_for_hash:
@@ -165,10 +157,21 @@ class SimpleDetector(Detector):
                 if key in self.buckets:
                     yield key, self.buckets[key]
 
+    def _finalize_bucket(self, key: int, b: Bucket, events: list) -> None:
+        """Emit a PatternEndEvent for a bucket if it meets the minimum length,
+        then clean up indices and cache. Handles both decay and cap eviction."""
+        if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
+            self.on_threshold_reached(b)
+            events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
+        self.started_buckets.discard(b.id)
+        self._remove_bucket_from_index(key, b)
+        for record in b.entries:
+            evict_clause_cache(record)
+
     def on_threshold_reached(self, bucket: Bucket) -> None:
-        """Called when a bucket reaches SEND_START_EVENT_THRESHOLD entries.
-        Subclasses can override to e.g. retroactively find a +1 query in the loop to join pattern.
-        """
+        """Called when a bucket is finalised (decay, cap eviction, or clean_up)
+        and also when enable_incomplete_knowledge fires mid-stream.
+        Subclasses can override to e.g. retroactively find a +1 query."""
         pass
 
     # ------------------------------------------------------------------
@@ -179,27 +182,25 @@ class SimpleDetector(Detector):
         events = []
         matched_key = None
 
-        # ------ bucket decay ------
+        # ------ bucket time decay (iterate oldest-first from the back) ------
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
-            if b.last_updated < log_record.timestamp - self.TIME_TO_DECAY:
-                if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                    events.append(
-                        PatternEndEvent(
-                            id=b.id, type=self.PATTERN_TYPE, records=b.entries
-                        )
-                    )
-                self.started_buckets.discard(b.id)
-                self._remove_bucket_from_index(key, b)
-                for record in b.entries:
-                    evict_clause_cache(record)
+            single_expired = len(b.entries) == 1 and b.last_updated < log_record.timestamp - self.SINGLE_TIME
+            partnered_expired = len(b.entries) > 1 and b.last_updated < log_record.timestamp - self.PARTNERED_TIME
+            if single_expired or partnered_expired:
+                self._finalize_bucket(key, b, events)
                 self.buckets.pop(key)
             else:
                 break
 
+        # ------ cap: evict oldest buckets if over the limit ------
+        while len(self.buckets) > self.MAX_NUM_BUCKETS:
+            key, b = self.buckets.popitem(last=True)
+            self._finalize_bucket(key, b, events)
+
         # ------ find matching bucket ------
         query_hash = self.BUCKET_CLASS.compute_hash(log_record)
-        if USE_HASH:
+        if self.USE_BUCKET_INDICES:
             for key, b in self._candidate_buckets(query_hash, log_record.user_id):
                 if b.matches(log_record):
                     matched_key = key
@@ -215,11 +216,11 @@ class SimpleDetector(Detector):
             bucket = self.buckets[matched_key]
             bucket.add(log_record)
             self.buckets.move_to_end(matched_key, last=False)
-            if USE_HASH and bucket.hash is None:
+            if self.USE_BUCKET_INDICES and bucket.hash is None:
                 new_hash = bucket.compute_hash(log_record)
                 if new_hash is not None:
                     bucket.hash = new_hash
-                    self._index_bucket(matched_key, bucket)
+                    self._hash_index_bucket(matched_key, bucket)
             if self.enable_incomplete_knowledge:
                 if (
                     len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
@@ -243,11 +244,11 @@ class SimpleDetector(Detector):
                 self.buckets[key] = bucket
                 self.buckets.move_to_end(key, last=False)
                 self._user_index[bucket.user_id].append(key)
-                if USE_HASH:
+                if self.USE_BUCKET_INDICES:
                     initial_hash = bucket.compute_hash(log_record)
                     if initial_hash is not None:
                         bucket.hash = initial_hash
-                        self._index_bucket(key, bucket)
+                        self._hash_index_bucket(key, bucket)
             else:
                 evict_clause_cache(log_record)
 
@@ -255,13 +256,8 @@ class SimpleDetector(Detector):
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
-        for b in self.buckets.values():
-            if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-                events.append(
-                    PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
-                )
-            for record in b.entries:
-                evict_clause_cache(record)
+        for key, b in self.buckets.items():
+            self._finalize_bucket(key, b, events)
         return events
 
 
@@ -291,14 +287,11 @@ def extract_clause_set(query: str, clause: str) -> set[str]:
 # ---------------------------------------------------------------------------
 # Per-record clause cache
 # ---------------------------------------------------------------------------
-# Maps (record_id, clause_name) -> frozenset[str] so that each clause is
-# extracted at most once per LogRecord, regardless of how many buckets call
-# extract_clause_set on the same SQL string.
 _clause_cache: dict[tuple[int, str], frozenset[str]] = {}
 
 
 def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str]:
-    """Like extract_clause_set but memoised on the record's identity."""
+    """Like extract_clause_set but memoised on the record's logical index."""
     key = (record.idx, clause)
     if key not in _clause_cache:
         sql = record.sql.replace("\n", " ")

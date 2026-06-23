@@ -136,8 +136,8 @@ class LoopToJoinDetector(SimpleDetector):
 
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
-    MINIMUM_PATTERN_LEN = 8
-    SEND_START_EVENT_THRESHOLD = 8
+    MINIMUM_PATTERN_LEN = 7
+    SEND_START_EVENT_THRESHOLD = 7
 
     def __init__(self) -> None:
         super().__init__()
@@ -149,7 +149,14 @@ class LoopToJoinDetector(SimpleDetector):
         if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
             self._plus_one_buffer.append(log_record)
             # evict old entries
-            cutoff = log_record.timestamp - self.TIME_TO_DECAY
+            cutoff = max(
+                (
+                    log_record.timestamp
+                    - (self.PARTNERED_TIME * self.MINIMUM_PATTERN_LEN)
+                    - self.SINGLE_TIME
+                ),
+                0,
+            )
             self._plus_one_buffer = [
                 r for r in self._plus_one_buffer if r.timestamp >= cutoff
             ]
