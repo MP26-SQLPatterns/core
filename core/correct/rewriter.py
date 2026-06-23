@@ -87,9 +87,170 @@ class MPPRewriter(Rewriter):
 
         return transformed.sql()
 
+class MSPRewriter(Rewriter):
+    @staticmethod
+    def flatten_ands(expr: sqlglot.Expr) -> list[sqlglot.Expr]:
+        if isinstance(expr, expressions.And):
+            return MSPRewriter.flatten_ands(expr.this) + MSPRewriter.flatten_ands(expr.expression)
+
+        return [expr]
+
+    def rewrite_pattern(self, event: PatternEvent) -> str:
+        common_clause_set = set((entry.sql(), entry.__class__.__name__) for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this))
+        where_sets: list[set] = []
+        for record in event.records:
+            where_set = set((entry.sql(), entry.__class__.__name__) for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(record.sql).args["where"].this))
+            where_sets.append(where_set)
+            common_clause_set.intersection_update(where_set)
+
+        # remove common clauses from where set
+        for where_set in where_sets:
+            where_set.difference_update(common_clause_set)
+
+        def extract_value(sql):
+            parsed_sql = sqlglot.parse_one(sql)
+            left = parsed_sql.this
+            right = parsed_sql.expression
+            # column = value
+            if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
+                return right.sql()
+
+            # value = column
+            if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
+                return left.sql()
+
+            # column = column, e.g. join predicate
+            return None
+        
+        def extract_name(sql):
+            parsed_sql = sqlglot.parse_one(sql)
+            left = parsed_sql.this
+            right = parsed_sql.expression
+            # column = value
+            if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
+                return left.sql()
+
+            # value = column
+            if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
+                return right.sql()
+
+            # column = column, e.g. join predicate
+            return None
+            
+
+        merge_success = True
+        merged_range: tuple[tuple|None, tuple|None] = (None, None)
+        for where_set in where_sets:
+            if merge_success:
+                if len(where_set) != 2:
+                    merge_success = False
+                lower_bound = None
+                upper_bound = None
+                # simple range merge
+                for entry in where_set:
+                    if entry[1] == "LT":
+                        upper_bound = (extract_value(entry[0]), False)
+                    elif entry[1] == "LTE":
+                        upper_bound = (extract_value(entry[0]), True)
+                    elif entry[1] == "GT":
+                        lower_bound = (extract_value(entry[0]), False)
+                    elif entry[1] == "GTE":
+                        lower_bound = (extract_value(entry[0]), True)
+                    else:
+                        merge_success = False
+
+                if lower_bound and upper_bound:
+                    if merged_range[0] == None and merged_range[1] == None:
+                        merged_range = (lower_bound, upper_bound)
+                    elif merged_range[0] == None or merged_range[1] == None:
+                        pass
+                    else:
+                        # attach to upper end, new upper bound
+                        if merged_range[1][0] >= lower_bound[0] and merged_range[0][0] <= lower_bound[0]:
+                            if (merged_range[1][1] or lower_bound[1]) or (lower_bound[0] < merged_range[1][0]):
+                                merged_range = (merged_range[0], upper_bound)
+                                merge_success = True
+                        # attach to lower end, new lower bound
+                        elif merged_range[0][0] <= upper_bound[0] and merged_range[1][0] >= upper_bound[0]:
+                            if (merged_range[0][1] or upper_bound[1]) or (upper_bound[0] > merged_range[0][0]):
+                                merged_range = (lower_bound, merged_range[1])
+                                merge_success = True
+                        # new range is subset of merged range
+                        elif merged_range[0][0] <= lower_bound[0] and merged_range[1][0] >= upper_bound[0]:
+                            pass
+
+                        # new range is superset of merged range
+                        elif merged_range[0][0] >= lower_bound[0] and merged_range[1][0] <= upper_bound[0]:
+                            merged_range = (lower_bound, upper_bound)
+                            pass
+                            merge_success = True
+                        # same ranges (account for GT/GTE difference)
+                        elif merged_range[0][0] == lower_bound[0] and merged_range[1][0] == upper_bound[0]:
+                            merged_range = (
+                                (lower_bound[0], lower_bound[1] or merged_range[0][1]),
+                                (upper_bound[0], upper_bound[1] or merged_range[1][1]),
+                            )
+                            merge_success = True
+                        else:
+                            merge_success = False
+
+
+        common_expr = (
+            expressions.and_(*(sql for sql, _ in common_clause_set))
+            if common_clause_set
+            else None
+        )
+
+        if merged_range[0] is None or merged_range[1] is None:
+            merge_success = False
+
+        if merge_success:
+            name = extract_name(next(iter(where_sets[0]))[0])
+            lower_expr = (expressions.GTE if merged_range[0][1] else expressions.GT)(
+            this=sqlglot.parse_one(name),
+            expression=sqlglot.parse_one(merged_range[0][0]),
+            )
+
+            upper_expr = (expressions.LTE if merged_range[1][1] else expressions.LT)(
+                this=sqlglot.parse_one(name),
+                expression=sqlglot.parse_one(merged_range[1][0]),
+            )
+            range_expr = expressions.and_(lower_expr, upper_expr)
+            final_where = (
+                expressions.and_(common_expr, range_expr)
+                if common_expr
+                else range_expr
+            )
+            print("MERGE SUCCESS")
+            print(final_where.sql())
+        else:
+            # or merge
+            or_expr = expressions.or_(
+                *[
+                    expressions.and_(*(sql for sql, _ in where_set))
+                    for where_set in where_sets
+                    if where_set
+                ]
+            )
+
+
+            final_where = (
+                expressions.and_(common_expr, expressions.Paren(this=or_expr))
+                if common_expr and or_expr
+                else common_expr or or_expr
+            )
+
+        parsed_first_record = sqlglot.parse_one(event.records[0].sql)
+        parsed_first_record.set("where", expressions.Where(this=final_where))
+
+        return parsed_first_record.sql()
+        
+
+            
+
 
 class Rewriters:
-    rewriters = {"LJ": LTJRewriter(), "MPP": MPPRewriter()}
+    rewriters = {"LJ": LTJRewriter(), "MPP": MPPRewriter(), "MSP": MSPRewriter()}
 
     def rewrite(self, events: list[PatternEvent]) -> list[str | None]:
         def check_and_rewrite(event: PatternEvent) -> str | None:
