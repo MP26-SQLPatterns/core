@@ -48,9 +48,8 @@ def main():
         if detector.PATTERN_TYPE is not None
     }
 
-    informer = DashboardInformer()
-
     pattern_storage = PatternStorage(3)
+    informer = DashboardInformer(storage=pattern_storage)
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
@@ -60,21 +59,20 @@ def main():
         for detector, detector_events in events.items():
             current_events.extend(detector_events)
             events_per_detector[detector].extend(detector_events)
-        informer.inform(current_events)
 
     current_events: list[PatternEvent] = []
     for detector in detector_orchestrator.detectors:
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
-    informer.inform(current_events, final=True)
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
         for event in events:
-                pattern_storage.record(event)
+            pattern_storage.record(event)
         all_events.extend(events)
+    informer.inform(current_events, final=True)
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
