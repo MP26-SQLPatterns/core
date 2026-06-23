@@ -16,8 +16,9 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
     NotMergingSelectionPredicatesDetector,
 )
 from core.inform.dashboard_informer import DashboardInformer
-from core.models import PatternEvent
+from core.models import PatternEvent, PatternEndEvent
 from core.models import PatternType
+from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
 from core.workload import load_workload
 
@@ -41,8 +42,6 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors
@@ -50,6 +49,8 @@ def main():
     }
 
     informer = DashboardInformer()
+
+    pattern_storage = PatternStorage(3)
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
@@ -71,7 +72,10 @@ def main():
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
+        for event in events:
+                pattern_storage.record(event)
         all_events.extend(events)
+    pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
 
