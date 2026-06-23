@@ -97,7 +97,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if not self.entries:
             return True
 
-        # reject single-table queries (+1 queries) — they never join a bucket
+        # reject single-table queries (+1 queries) — they join the bucket later, when there are already some loop entries in the bucket
         sql = query.sql.replace("\n", " ")
         if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
             return False
@@ -109,11 +109,13 @@ class LoopToJoinBucket(simple_detector.Bucket):
                 sql, clause
             ) != simple_detector.extract_clause_set(base, clause):
                 return False
-
+        
+        # queries must have the same number of selection predicates in the WHERE clause
         sel_current = simple_detector.extract_clause_set(sql, "WHERE")
         sel_base = simple_detector.extract_clause_set(base, "WHERE")
         if len(sel_current) == len(sel_base):
             differences = sel_current.symmetric_difference(sel_base)
+            # there must be exactly one predicate that is different, therefore there are two elements that are not in both
             if len(differences) == 2:
                 parts = [
                     re.split(
@@ -121,6 +123,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
                     )
                     for d in differences
                 ]
+                # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
                     if (
                         parts[0][1] == "="
