@@ -2,6 +2,7 @@ import logging
 import webbrowser
 import json
 import math
+import re
 import difflib
 from pathlib import Path
 from abc import ABC, abstractmethod
@@ -216,7 +217,7 @@ class DashboardInformer(Informer):
             <p><b>Occurrences:</b> {entry.pattern_occurences}</p>
             <p><b>Avg length:</b> {entry.average_pattern_length:.2f}</p>
             <p><b>Representative queries:</b></p>
-            <pre>{self._format_queries_diff(reps)}</pre>
+            <pre>{self._format_queries(reps)}</pre>
         </div>
         """
 
@@ -238,17 +239,27 @@ class DashboardInformer(Informer):
     # -----------------------------
     # Query formatting
     # -----------------------------
-    def _format_queries_diff(self, repr: str) -> str:
-        out = []
-        for i, line in enumerate(repr.splitlines()):
-            sql = line
-            if i > 0:
-                sql = SQLDiffFormatter.diff(repr.splitlines()[i - 1], sql)
+    def _format_queries(self, repr: str) -> str:
+        return self._format_queries_placeholder(repr)
 
+    def _highlight_question_marks(self, sql: str) -> str:
+        return sql.replace("?", "<span class='question-mark'>?</span>")
+
+    def _format_queries_placeholder(self, repr: str) -> str:
+        normalized = repr.replace("<br>", "\n")
+        queries = [
+            q.strip()
+            for q in re.split(r'(?i)(?=\bSELECT\b)', normalized)
+            if q.strip()
+        ]
+
+        out = []
+        for i, query in enumerate(queries):
+            sql = self._highlight_question_marks(query)
             out.append(f"-- Query {i}\n{sql}")
 
         return "\n\n".join(out)
-
+    
     # -----------------------------
     # Charts
     # -----------------------------
@@ -506,6 +517,12 @@ class DashboardInformer(Informer):
                     margin-top: 0;
                     margin-bottom: 12px;
                     color: #444;
+                }}
+                span.question-mark {{
+                    background: #ffea75;
+                    color: #000;
+                    padding: 0 2px;
+                    border-radius: 3px;
                 }}
         </style>
         </head>
