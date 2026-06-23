@@ -52,20 +52,6 @@ DECOMPOSED_LIST_REGEX = re.compile(
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
-DECOMPOSED_GROUP_REGEX = re.compile(
-    r"""
-    (?P<col1>[\w.]+)\s*
-    =\s*w
-    '(?P<literal1>[^']*)'
-    \s+AND\s+
-    (?P<col2>[\w.]+)\s*
-    =\s*
-    '(?P<literal2>[^']*)'
-    """,
-    re.IGNORECASE | re.VERBOSE | re.DOTALL,
-)
-
-
 def extract_date_range(sql: str):
     match = DECOMPOSED_RANGE_REGEX.search(sql)
     if not match:
@@ -85,21 +71,6 @@ def extract_date_range(sql: str):
 
 def extract_list_literal(sql: str):
     match = DECOMPOSED_LIST_REGEX.search(sql)
-    if not match:
-        return None
-
-    col1, col2 = sorted([match.group("col1"), match.group("col2")])
-
-    return {
-        "col1": col1,
-        "col2": col2,
-        "literal1": match.group("literal1"),
-        "literal2": match.group("literal2"),
-    }
-
-
-def extract_group_literal(sql: str):
-    match = DECOMPOSED_GROUP_REGEX.search(sql)
     if not match:
         return None
 
@@ -150,32 +121,6 @@ def is_list_subpattern(current_sql: str, base_sql: str):
 
     return lists_match
 
-
-def is_group_subpattern(current_sql: str, base_sql: str):
-    base_group = extract_group_literal(base_sql)
-    current_group = extract_group_literal(current_sql)
-
-    if not base_group or not current_group:
-        return False
-
-    # invalid cases (degenerate grouping)
-    if base_group["col1"] == base_group["col2"]:
-        return False
-    if current_group["col1"] == current_group["col2"]:
-        return False
-
-    # must operate on same grouping columns
-    same_columns = {base_group["col1"], base_group["col2"]} == {
-        current_group["col1"],
-        current_group["col2"],
-    }
-
-    if not same_columns:
-        return False
-
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Bucket
 # ---------------------------------------------------------------------------
@@ -207,16 +152,30 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         for clause in _STATIC_CLAUSES:
             if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
                 return False
+        
+        # unified WHERE diff check — replaces all three regex subpattern checks
+        current_where = cached_extract_clause_set(query, "WHERE")
+        base_where = self._base_clauses("WHERE")
+
+        # same number of predicates required
+        if len(current_where) != len(base_where):
+            return False
+
+        differences = current_where.symmetric_difference(base_where)
+
+        
+        if (not 0 < len(differences) <= 4):
+            return False
 
         # --- Slow path: subpattern checks (regex-heavy) ----------------------
         base_sql = self.entries[-1].sql.replace("\n", " ")
         current_sql = query.sql.replace("\n", " ")
 
-        range_subpattern = is_range_subpattern(current_sql, base_sql)
-        list_subpattern = is_list_subpattern(current_sql, base_sql)
-        group_subpattern = is_group_subpattern(current_sql, base_sql)
-
-        return range_subpattern or list_subpattern or group_subpattern
+        if is_range_subpattern(current_sql, base_sql):
+            return True
+        if is_list_subpattern(current_sql, base_sql):
+            return True
+        return False
 
 
 class NotMergingSelectionPredicatesDetector(SimpleDetector):
