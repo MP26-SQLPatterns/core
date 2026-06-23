@@ -6,9 +6,30 @@ from core.models import PatternType
 """Not merging projection predicates searches for queries that have the different arguments in the SELECT clause but are otherwise the same."""
 
 
+def _query_static_signature(sql: str) -> str:
+    """Return a normalized string that contains the clauses that must be exact matches."""
+    from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
+    where_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "WHERE")))
+    group_by_part = " | ".join(
+        sorted(simple_detector.extract_clause_set(sql, "GROUP BY"))
+    )
+    order_by_part = " | ".join(
+        sorted(simple_detector.extract_clause_set(sql, "ORDER BY"))
+    )
+    having_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "HAVING")))
+
+    return f"FROM:{from_part}::WHERE:{where_part}::GROUP BY:{group_by_part}::ORDER BY:{order_by_part}::HAVING:{having_part}"
+
+
 class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
+
+    @classmethod
+    def compute_hash(self, log_record: LogRecord) -> int | None:
+        """Return a hash for the static part of log_record"""
+        sql = log_record.sql.replace("\n", " ")
+        return hash(_query_static_signature(sql))
 
     def matches(self, query: LogRecord) -> bool:
         # bucket cannot be empty
@@ -27,9 +48,9 @@ class NotMergingProjectionPredicatesBucket(simple_detector.Bucket):
         ]
 
         for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
-                base, clause
-            ):
+            if simple_detector.extract_clause_set(
+                current_query, clause
+            ) != simple_detector.extract_clause_set(base, clause):
                 return False
 
         # queries must have different projections (not necessarily disjoint sets)
