@@ -43,11 +43,11 @@ DECOMPOSED_LIST_REGEX = re.compile(
     r"""
     \bWHERE\b
     .*?
-    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z]*)'
+    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z ]*)'
     .*?
     AND
     .*?
-    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z]*)'
+    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z ]*)'
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
