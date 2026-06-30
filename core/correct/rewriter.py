@@ -15,7 +15,7 @@ class Rewriter:
 
 class LTJRewriter(Rewriter):
     TABLE_NAME_REGEX = re.compile(
-        rf"(?is)\bFROM\s+([A-Za-z_][A-Za-z0-9_.$]*)(?=\s*(?:,|{simple_detector.CLAUSE_BOUNDARY}|\Z))"
+        rf"(?is)(?:\bFROM|,)\s*([A-Za-z_][A-Za-z0-9_.$]*)(?=\s*(?:,|{simple_detector.CLAUSE_BOUNDARY}|\Z))"
     )
 
     @staticmethod
@@ -37,9 +37,18 @@ class LTJRewriter(Rewriter):
         second_record = event.records[1].sql
 
         join_table_name = self.match_query(initial_record)
-        table_name = self.match_query(second_record)
-
-        join_where_key, join_on_key = self.keys_from_schema(table_name, join_table_name)
+        table_name = None
+        join_where_key = None
+        join_on_key = None
+        for candidate_table_name in self.TABLE_NAME_REGEX.findall(second_record):
+            keys = relationship_keys(candidate_table_name, join_table_name)
+            if keys is not None:
+                table_name = candidate_table_name
+                join_where_key, join_on_key = keys
+                break
+        if table_name is None:
+            table_name = self.match_query(second_record)
+            join_where_key, join_on_key = self.keys_from_schema(table_name, join_table_name)
 
         parsed_second_record = sqlglot.parse_one(second_record)
 
@@ -141,6 +150,21 @@ class MSPRewriter(Rewriter):
             # column = column, e.g. join predicate
             return None
             
+        def compare_values(left, right):
+            def value(sql):
+                expr = sqlglot.parse_one(sql)
+                if isinstance(expr, expressions.Cast):
+                    expr = expr.this
+                if isinstance(expr, expressions.Literal) and not expr.is_string:
+                    return float(expr.this)
+                if isinstance(expr, expressions.Literal):
+                    return expr.this
+                return sql
+
+            left_value = value(left)
+            right_value = value(right)
+            return (left_value > right_value) - (left_value < right_value)
+
 
         merge_success = True
         merged_range: tuple[tuple|None, tuple|None] = (None, None)
@@ -170,21 +194,25 @@ class MSPRewriter(Rewriter):
                         pass
                     else:
                         # attach to upper end, new upper bound
-                        if merged_range[1][0] >= lower_bound[0] and merged_range[0][0] <= lower_bound[0]:
-                            if (merged_range[1][1] or lower_bound[1]) or (lower_bound[0] < merged_range[1][0]):
+                        if compare_values(merged_range[1][0], lower_bound[0]) >= 0 and compare_values(merged_range[0][0], lower_bound[0]) <= 0:
+                            if (merged_range[1][1] or lower_bound[1]) or (compare_values(lower_bound[0], merged_range[1][0]) < 0):
                                 merged_range = (merged_range[0], upper_bound)
                                 merge_success = True
+                            else:
+                                merge_success = False
                         # attach to lower end, new lower bound
-                        elif merged_range[0][0] <= upper_bound[0] and merged_range[1][0] >= upper_bound[0]:
-                            if (merged_range[0][1] or upper_bound[1]) or (upper_bound[0] > merged_range[0][0]):
+                        elif compare_values(merged_range[0][0], upper_bound[0]) <= 0 and compare_values(merged_range[1][0], upper_bound[0]) >= 0:
+                            if (merged_range[0][1] or upper_bound[1]) or (compare_values(upper_bound[0], merged_range[0][0]) > 0):
                                 merged_range = (lower_bound, merged_range[1])
                                 merge_success = True
+                            else:
+                                merge_success = False
                         # new range is subset of merged range
-                        elif merged_range[0][0] <= lower_bound[0] and merged_range[1][0] >= upper_bound[0]:
+                        elif compare_values(merged_range[0][0], lower_bound[0]) <= 0 and compare_values(merged_range[1][0], upper_bound[0]) >= 0:
                             pass
 
                         # new range is superset of merged range
-                        elif merged_range[0][0] >= lower_bound[0] and merged_range[1][0] <= upper_bound[0]:
+                        elif compare_values(merged_range[0][0], lower_bound[0]) >= 0 and compare_values(merged_range[1][0], upper_bound[0]) <= 0:
                             merged_range = (lower_bound, upper_bound)
                             pass
                             merge_success = True
