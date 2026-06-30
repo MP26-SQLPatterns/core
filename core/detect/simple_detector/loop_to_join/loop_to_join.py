@@ -51,6 +51,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
         return hash(_query_static_signature(log_record))
 
     def is_complete(self) -> bool:
+        """A LoopToJoin pattern is only valid if a matching +1 query was found."""
         return self.plus_one_found
 
     # ------------------------------------------------------------------
@@ -181,6 +182,8 @@ class LoopToJoinDetector(SimpleDetector):
                 bucket.entries.insert(0, candidate)
                 bucket.plus_one_found = True
                 return
+
+        # no matching +1 query found; SimpleDetector will discard this bucket instead of emitting it
 
     def schema_match_records(self, plus_one, first_n):
         return LoopToJoinBucket().schema_match(
