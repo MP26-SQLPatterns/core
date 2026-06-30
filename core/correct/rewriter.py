@@ -14,14 +14,16 @@ class Rewriter:
 
 
 class LTJRewriter(Rewriter):
-    TABLE_NAME_REGEX = pattern = re.compile(r"(?is)^(.*?)\bFROM\s+([A-Za-z_][A-Za-z0-9_.$]*)(.*?\bWHERE\b.*)$")
+    TABLE_NAME_REGEX = re.compile(
+        rf"(?is)\bFROM\s+([A-Za-z_][A-Za-z0-9_.$]*)(?=\s*(?:,|{simple_detector.CLAUSE_BOUNDARY}|\Z))"
+    )
 
     @staticmethod
-    def match_query(query):
+    def match_query(query) -> str:
         match = LTJRewriter.TABLE_NAME_REGEX.search(query)
         if not match:
             raise ValueError
-        return match.group(1), match.group(2), match.group(3)
+        return match.group(1)
 
     def keys_from_schema(self, table, join_table) -> tuple[str, str]:
         keys = relationship_keys(table, join_table)
@@ -34,8 +36,8 @@ class LTJRewriter(Rewriter):
         initial_record = event.records[0].sql
         second_record = event.records[1].sql
 
-        _, join_table_name, _ = self.match_query(initial_record)
-        _, table_name, _ = self.match_query(second_record)
+        join_table_name = self.match_query(initial_record)
+        table_name = self.match_query(second_record)
 
         join_where_key, join_on_key = self.keys_from_schema(table_name, join_table_name)
 
@@ -69,8 +71,10 @@ class LTJRewriter(Rewriter):
         )
 
         parsed_first_record = sqlglot.parse_one(initial_record)
+        initial_where = parsed_first_record.args.get("where")
 
-        transformed = transformed.where(parsed_first_record.args["where"].this, append=True)
+        if initial_where is not None:
+            transformed = transformed.where(initial_where.this, append=True)
 
         return transformed.sql()
 
@@ -193,6 +197,9 @@ class MSPRewriter(Rewriter):
                             merge_success = True
                         else:
                             merge_success = False
+
+                else:
+                    merge_success = False
 
 
         common_expr = (

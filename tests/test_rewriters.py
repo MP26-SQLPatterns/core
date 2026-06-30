@@ -93,6 +93,24 @@ def test_ltj_rewriter_replaces_loop_lookup_with_customer_join():
     assert "c_custkey = o_custkey" in rewritten
 
 
+def test_ltj_rewriter_accepts_initial_lookup_without_where_clause():
+    event = pattern_event(
+        PatternType.LoopToJoin,
+        [
+            "SELECT c_custkey FROM customer",
+            loop_query(57328),
+            loop_query(100384),
+        ],
+    )
+
+    rewritten = LTJRewriter().rewrite_pattern(event)
+
+    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "o_custkey = 57328" not in rewritten
+    assert "l_orderkey = o_orderkey" in rewritten
+    assert "l_returnflag = 'R'" in rewritten
+
+
 def test_mpp_rewriter_merges_projection_predicates():
     event = pattern_event(
         PatternType.NotMergingProjectionPredicates,
