@@ -3,12 +3,30 @@ from datetime import datetime
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
+from core.detect.simple_detector.simple_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
 
-# REGEX
+# Clauses that must be identical across all members of a pattern instance.
+# These form both the bucket hash and the fast-path equality check in matches().
+_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING") #TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
 
-BROKEN_RANGE_REGEX = re.compile(
+
+def _query_static_signature(record: LogRecord) -> str:
+    """Return a normalized string that contains the clauses that must be exact matches."""
+
+    parts = []
+    for clause in _STATIC_CLAUSES:
+        value = " | ".join(sorted(cached_extract_clause_set(record, clause)))
+        parts.append(f"{clause}:{value}")
+    return "::".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# REGEX helpers 
+# ---------------------------------------------------------------------------
+
+DECOMPOSED_RANGE_REGEX = re.compile(
     r"""
     (?P<col>\w+)\s*
     (?P<op1>>=|<=|>|<)\s*
@@ -21,35 +39,21 @@ BROKEN_RANGE_REGEX = re.compile(
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
 
-BROKEN_LIST_REGEX = re.compile(
+DECOMPOSED_LIST_REGEX = re.compile(
     r"""
     \bWHERE\b
     .*?
-    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z]*)'
+    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z ]*)'
     .*?
     AND
     .*?
-    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z]*)'
+    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z ]*)'
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
-
-BROKEN_GROUP_REGEX = re.compile(
-    r"""
-    (?P<col1>[\w.]+)\s*
-    =\s*w
-    '(?P<literal1>[^']*)'
-    \s+AND\s+
-    (?P<col2>[\w.]+)\s*
-    =\s*
-    '(?P<literal2>[^']*)'
-    """,
-    re.IGNORECASE | re.VERBOSE | re.DOTALL,
-)
-
 
 def extract_date_range(sql: str):
-    match = BROKEN_RANGE_REGEX.search(sql)
+    match = DECOMPOSED_RANGE_REGEX.search(sql)
     if not match:
         return None
 
@@ -66,22 +70,7 @@ def extract_date_range(sql: str):
 
 
 def extract_list_literal(sql: str):
-    match = BROKEN_LIST_REGEX.search(sql)
-    if not match:
-        return None
-
-    col1, col2 = sorted([match.group("col1"), match.group("col2")])
-
-    return {
-        "col1": col1,
-        "col2": col2,
-        "literal1": match.group("literal1"),
-        "literal2": match.group("literal2"),
-    }
-
-
-def extract_group_literal(sql: str):
-    match = BROKEN_GROUP_REGEX.search(sql)
+    match = DECOMPOSED_LIST_REGEX.search(sql)
     if not match:
         return None
 
@@ -132,68 +121,61 @@ def is_list_subpattern(current_sql: str, base_sql: str):
 
     return lists_match
 
-
-def is_group_subpattern(current_sql: str, base_sql: str):
-    base_group = extract_group_literal(base_sql)
-    current_group = extract_group_literal(current_sql)
-
-    if not base_group or not current_group:
-        return False
-
-    # invalid cases (degenerate grouping)
-    if base_group["col1"] == base_group["col2"]:
-        return False
-    if current_group["col1"] == current_group["col2"]:
-        return False
-
-    # must operate on same grouping columns
-    same_columns = {base_group["col1"], base_group["col2"]} == {
-        current_group["col1"],
-        current_group["col2"],
-    }
-
-    if not same_columns:
-        return False
-
-    return True
-
-
-def remove_newlines(query: str) -> str:
-    return query.replace("\n", " ")
+# ---------------------------------------------------------------------------
+# Bucket
+# ---------------------------------------------------------------------------
 
 
 class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    def matches(self, query: LogRecord):
+    @classmethod
+    def compute_hash(cls, log_record: LogRecord) -> int | None:
+        """Return a hash for the static part of log_record"""
+        return hash(_query_static_signature(log_record))
+
+    def _base_clauses(self, clause: str) -> frozenset[str]:
+        """Return cached clause set for the current base entry"""
+    
+        if clause not in self.cached_clauses:
+            self.cached_clauses[clause] = cached_extract_clause_set(
+                self.entries[-1], clause
+            )
+        return self.cached_clauses[clause]
+
+    def matches(self, query: LogRecord) -> bool:
         if not self.entries:
             return True
 
-        base = remove_newlines(self.entries[-1].sql)
-        current_query = remove_newlines(query.sql)
-
-        clauses_to_compare_for_exact_match = [
-            "FROM",
-            "GROUP BY",
-            "ORDER BY",
-            "HAVING",
-        ]
-
-        for clause in clauses_to_compare_for_exact_match:
-            if simple_detector.extract_clause_set(current_query, clause) != simple_detector.extract_clause_set(
-                base, clause
-            ):
+        # --- Fast path: static-clause equality check using cached sets -------
+        for clause in _STATIC_CLAUSES:
+            if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
                 return False
+        
+        # unified WHERE diff check — replaces all three regex subpattern checks
+        current_where = cached_extract_clause_set(query, "WHERE")
+        base_where = self._base_clauses("WHERE")
 
-        range_subpattern, list_subpattern, group_subpattern = False, False, False
-        range_subpattern = is_range_subpattern(current_query, base)
-        list_subpattern = is_list_subpattern(current_query, base)
-        group_subpattern = is_group_subpattern(current_query, base)
+        # same number of predicates required
+        if len(current_where) != len(base_where):
+            return False
 
-        is_msp = range_subpattern or list_subpattern or group_subpattern
+        differences = current_where.symmetric_difference(base_where)
 
-        return is_msp
+        
+        if (not 0 < len(differences) <= 4):
+            return False
+
+        # --- Slow path: subpattern checks (regex-heavy) ----------------------
+        base_sql = self.entries[-1].sql.replace("\n", " ")
+        current_sql = query.sql.replace("\n", " ")
+
+        if is_range_subpattern(current_sql, base_sql):
+            return True
+        if is_list_subpattern(current_sql, base_sql):
+            return True
+        return False
 
 
 class NotMergingSelectionPredicatesDetector(SimpleDetector):

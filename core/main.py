@@ -22,7 +22,8 @@ from core.workload import get_log_stream
 from core.workload import load_workload
 
 WORKLOAD = "default"
-INCLUDE_LOOKALIKES = True
+INCLUDE_LOOKALIKES = False
+
 
 
 def setup_logging(level: int = logging.DEBUG) -> None:
@@ -53,13 +54,14 @@ def main():
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
-    for log_record in tqdm.tqdm(log_stream, total=len(workload.entries)):
+    for i, log_record in enumerate(tqdm.tqdm(log_stream, total=len(workload.entries))):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
             current_events.extend(detector_events)
             events_per_detector[detector].extend(detector_events)
-        informer.inform(current_events)
+        if current_events:
+            informer.inform(current_events)
 
     current_events: list[PatternEvent] = []
     for detector in detector_orchestrator.detectors:
