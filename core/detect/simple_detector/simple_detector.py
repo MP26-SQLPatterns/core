@@ -112,7 +112,6 @@ class SimpleDetector(Detector):
         self._user_index: dict[int, set] = defaultdict(set)
         self.enable_incomplete_knowledge = enable_incomplete_knowledge
         self.started_buckets: set = set()
-        self._query_count = 0
 
     # subclasses must define these
     BUCKET_CLASS = None
@@ -121,12 +120,10 @@ class SimpleDetector(Detector):
     SEND_START_EVENT_THRESHOLD = None
 
     USE_BUCKET_INDICES = True
-    CLEAN_UP_INTERVAL = (
-        100  # after how many queries we reduce the number of buckets to MAX_NUM_BUCKETS
-    )
-    MAX_NUM_BUCKETS = 20
-    PARTNERED_TIME = 500  # how long a  bucket with at least 2 entries is allowed to exist without being updated
-    SINGLE_TIME = PARTNERED_TIME  # how long a bucket with just 1 entry is allowed to exist without being updated
+    MAX_NUM_BUCKETS = 200
+    SINGLE_TIME = 1000
+    PARTNERED_TIME = 500
+    TIME_TO_DECAY = 100000
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -150,27 +147,25 @@ class SimpleDetector(Detector):
                 del self._user_index[bucket.user_id]
 
     def _candidate_buckets(self, query_hash: int | None, user_id: int):
-        candidate_keys = self._user_index.get(user_id, [])
+        candidate_keys = self._user_index.get(user_id, set())
         if query_hash is not None:
-            for key in list(self._hash_index.get(query_hash, [])):
-                if key in self.buckets and self.buckets[key].user_id == user_id:
+            hashed_keys = self._hash_index.get(query_hash, set())
+            for key in self.buckets:
+                if key in hashed_keys and self.buckets[key].user_id == user_id:
                     yield key, self.buckets[key]
-            for key in list(candidate_keys):
-                if key in self.buckets and self.buckets[key].hash is None:
+            for key in self.buckets:
+                if key in candidate_keys and self.buckets[key].hash is None:
                     yield key, self.buckets[key]
         else:
-            for key in list(candidate_keys):
-                if key in self.buckets:
+            for key in self.buckets:
+                if key in candidate_keys:
                     yield key, self.buckets[key]
 
     def _finalize_bucket(self, key: int, b: Bucket, events: list) -> None:
         """Emit a PatternEndEvent for a bucket if it meets the minimum length,
         then clean up indices and cache. Handles both decay and cap eviction."""
         if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-            if (
-                b.id not in self.started_buckets
-            ):  # only call if not already called at threshold
-                self.on_threshold_reached(b)
+            self.on_threshold_reached(b)
             events.append(
                 PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
             )
@@ -194,24 +189,21 @@ class SimpleDetector(Detector):
         matched_key = None
 
         # ------ bucket time decay (iterate oldest-first from the back) ------
-        self._query_count += 1
-        if self._query_count % self.CLEAN_UP_INTERVAL == 0:
-            self._query_count = 0
-            for key in reversed(list(self.buckets)):
-                b = self.buckets[key]
-                single_expired = (
-                    len(b.entries) == 1
-                    and b.last_updated < log_record.timestamp - self.SINGLE_TIME
-                )
-                partnered_expired = (
-                    len(b.entries) > 1
-                    and b.last_updated < log_record.timestamp - self.PARTNERED_TIME
-                )
-                if single_expired or partnered_expired:
-                    self._finalize_bucket(key, b, events)
-                    self.buckets.pop(key)
-                else:
-                    break
+        for key in reversed(list(self.buckets)):
+            b = self.buckets[key]
+            single_expired = (
+                len(b.entries) == 1
+                and b.last_updated < log_record.timestamp - self.SINGLE_TIME
+            )
+            partnered_expired = (
+                len(b.entries) > 1
+                and b.last_updated < log_record.timestamp - self.PARTNERED_TIME
+            )
+            if single_expired or partnered_expired:
+                self._finalize_bucket(key, b, events)
+                self.buckets.pop(key)
+            else:
+                break
 
         # ------ cap: evict oldest buckets if over the limit ------
         while len(self.buckets) > self.MAX_NUM_BUCKETS:
