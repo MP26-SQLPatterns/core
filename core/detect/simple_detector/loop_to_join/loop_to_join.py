@@ -51,7 +51,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
         return hash(_query_static_signature(log_record))
 
     # ------------------------------------------------------------------
-    # Schema-level matching (unchanged from original)
+    # Schema-level matching
     # ------------------------------------------------------------------
 
     def schema_match(
