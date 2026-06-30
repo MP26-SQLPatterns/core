@@ -40,7 +40,7 @@ def _query_static_signature(record: LogRecord) -> str:
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
-        self.plus_one_found: bool | None = None
+        self.plus_one_found: bool = False
 
     @classmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
@@ -49,6 +49,10 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if len(from_tables) < 2:
             return None
         return hash(_query_static_signature(log_record))
+
+    def is_complete(self) -> bool:
+        """A LoopToJoin pattern is only valid if a matching +1 query was found."""
+        return self.plus_one_found
 
     # ------------------------------------------------------------------
     # Schema-level matching
@@ -110,7 +114,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
                 sql, clause
             ) != simple_detector.extract_clause_set(base, clause):
                 return False
-        
+
         # queries must have the same number of selection predicates in the WHERE clause
         sel_current = simple_detector.extract_clause_set(sql, "WHERE")
         sel_base = simple_detector.extract_clause_set(base, "WHERE")
@@ -166,9 +170,11 @@ class LoopToJoinDetector(SimpleDetector):
             ]
         return super().handle_query(log_record)
 
-    def on_threshold_reached(self, bucket) -> None:
-        first_n = bucket.entries[0]
+    def on_threshold_reached(self, bucket: LoopToJoinBucket) -> None:
+        if bucket.plus_one_found:
+            return
 
+        first_n = bucket.entries[0]
         for candidate in reversed(self._plus_one_buffer):
             if candidate.user_id != first_n.user_id:
                 continue
@@ -179,7 +185,7 @@ class LoopToJoinDetector(SimpleDetector):
                 bucket.plus_one_found = True
                 return
 
-        bucket.plus_one_found = False
+        # no matching +1 query found; SimpleDetector will discard this bucket instead of emitting it
 
     def schema_match_records(self, plus_one, first_n):
         return LoopToJoinBucket().schema_match(

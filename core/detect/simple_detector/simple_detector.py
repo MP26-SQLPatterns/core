@@ -100,6 +100,14 @@ class Bucket:
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         return None
 
+    def is_complete(self) -> bool:
+        """Sanity check run right before a bucket is finalised (i.e. right
+        after on_threshold_reached has had a chance to run any retroactive
+        search). Return False to discard the bucket's pattern entirely
+        instead of emitting an event for it.
+        """
+        return True
+
 
 class SimpleDetector(Detector):
     def __init__(self, enable_incomplete_knowledge=True):
@@ -162,12 +170,13 @@ class SimpleDetector(Detector):
                     yield key, self.buckets[key]
 
     def _finalize_bucket(self, key: int, b: Bucket, events: list) -> None:
-        """Emit a PatternEndEvent for a bucket if it meets the minimum length,
-        then clean up indices and cache. Handles both decay and cap eviction."""
+        """Emit a PatternEndEvent for a bucket if it meets the minimum length
+        AND passes its completeness check, then clean up indices and cache.
+        """
         if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-            self.on_threshold_reached(b)
-            # if the pattern type of the bucket is not loop to join, we don't need to check for plus_one_found
-            if self.PATTERN_TYPE != "LoopToJoin" or b.plus_one_found:
+            if b.id not in self.started_buckets:
+                self.on_threshold_reached(b)
+            if b.is_complete():
                 events.append(
                     PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
                 )
@@ -177,9 +186,10 @@ class SimpleDetector(Detector):
             evict_clause_cache(record)
 
     def on_threshold_reached(self, bucket: Bucket) -> None:
-        """Called when a bucket is finalised (decay, cap eviction, or clean_up)
-        and also when enable_incomplete_knowledge fires mid-stream.
-        Subclasses can override to e.g. retroactively find a +1 query."""
+        """Called once per bucket, right before it is finalised (decay, cap
+        eviction, or clean_up) and also when enable_incomplete_knowledge
+        fires mid-stream. Subclasses can override to e.g. retroactively find
+        a +1 query for LoopToJoin and set up state for is_complete()."""
         pass
 
     # ------------------------------------------------------------------
@@ -193,14 +203,6 @@ class SimpleDetector(Detector):
         # ------ bucket time decay (iterate oldest-first from the back) ------
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
-
-                    
-            early_loop_to_join_evict = (
-                self.PATTERN_TYPE == "LoopToJoin"
-                and b.plus_one_found is not True
-                and len(b.entries) >= self.MINIMUM_PATTERN_LEN
-            )
-
 
             single_expired = (
                 len(b.entries) == 1
@@ -249,9 +251,9 @@ class SimpleDetector(Detector):
                     len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
                     and bucket.id not in self.started_buckets
                 ):
+                    self.started_buckets.add(bucket.id)
                     self.on_threshold_reached(bucket)
-                    if self.PATTERN_TYPE != "LoopToJoin" or b.plus_one_found:
-                        self.started_buckets.add(bucket.id)
+                    if bucket.is_complete():
                         events.append(
                             PatternStartEvent(
                                 id=bucket.id,
@@ -259,6 +261,13 @@ class SimpleDetector(Detector):
                                 records=bucket.entries.copy(),
                             )
                         )
+                    else:
+                        # sanity check failed (e.g. no +1 found for LTJ)
+                        self.started_buckets.discard(bucket.id)
+                        self._remove_bucket_from_index(matched_key, bucket)
+                        for record in bucket.entries:
+                            evict_clause_cache(record)
+                        del self.buckets[matched_key]
         else:
             bucket = self.BUCKET_CLASS()
             if bucket.matches(log_record):
@@ -280,7 +289,7 @@ class SimpleDetector(Detector):
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
-        for key, b in self.buckets.items():
+        for key, b in list(self.buckets.items()):
             self._finalize_bucket(key, b, events)
         return events
 
