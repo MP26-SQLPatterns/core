@@ -3,6 +3,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import duckdb
 import tqdm
 
 from core.check.claude_checker import ClaudeGroundTruthChecker
@@ -17,6 +18,7 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
     NotMergingSelectionPredicatesDetector,
 )
 from core.inform.dashboard_informer import DashboardInformer
+from core.inform.query_benchmarker import QueryBenchmarker
 from core.models import PatternEvent, PatternEndEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
@@ -40,6 +42,13 @@ def main():
     setup_logging(logging.INFO)
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
+
+    db_connection = duckdb.connect()
+    db_connection.execute("INSTALL tpch")
+    db_connection.execute("LOAD tpch")
+
+    # Generate data at scale factor 1 (~1GB)
+    db_connection.execute("CALL dbgen(sf=0.01)")
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
@@ -81,7 +90,12 @@ def main():
         all_events.extend(events)
     informer.inform(current_events, final=True)
     rewritten = rewriters.rewrite(all_events)
-    print(rewritten)
+    benchmarker = QueryBenchmarker(db_connection)
+    for event, rewritten_event in zip(all_events, rewritten):
+        event_sql_list = [r.sql for r in event.records]
+        print("Event", benchmarker.benchmark(event_sql_list))
+        print("Event (txn)", benchmarker.benchmark(event_sql_list, as_transaction=True))
+        print("Event (rewritten)",benchmarker.benchmark([rewritten_event]))
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 

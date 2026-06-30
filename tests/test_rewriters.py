@@ -42,10 +42,7 @@ def pattern_event(pattern_type: PatternType, sqls: list[str]) -> PatternEndEvent
     return PatternEndEvent(
         id="test-event",
         type=pattern_type,
-        records=[
-            LogRecord(idx=idx, user_id=0, sql=sql, timestamp=idx)
-            for idx, sql in enumerate(sqls)
-        ],
+        records=[LogRecord(idx=idx, user_id=0, sql=sql, timestamp=idx) for idx, sql in enumerate(sqls)],
     )
 
 
@@ -111,6 +108,23 @@ def test_ltj_rewriter_accepts_initial_lookup_without_where_clause():
     assert "l_returnflag = 'R'" in rewritten
 
 
+def test_ltj_rewriter_uses_fk_table_when_loop_query_starts_with_another_table():
+    event = pattern_event(
+        PatternType.LoopToJoin,
+        [
+            "SELECT c_custkey FROM customer",
+            ("SELECT sum(l_extendedprice) FROM lineitem, orders WHERE o_custkey = 57328 AND l_orderkey = o_orderkey"),
+            ("SELECT sum(l_extendedprice) FROM lineitem, orders WHERE o_custkey = 100384 AND l_orderkey = o_orderkey"),
+        ],
+    )
+
+    rewritten = LTJRewriter().rewrite_pattern(event)
+
+    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "o_custkey = 57328" not in rewritten
+    assert "l_orderkey = o_orderkey" in rewritten
+
+
 def test_mpp_rewriter_merges_projection_predicates():
     event = pattern_event(
         PatternType.NotMergingProjectionPredicates,
@@ -165,3 +179,48 @@ def test_msp_rewriter_merges_adjacent_ranges_and_keeps_common_predicate():
     assert "o_orderdate < CAST('1994-04-01' AS DATE)" in rewritten
     assert "CAST('1994-02-01' AS DATE)" not in rewritten
     assert "CAST('1994-03-01' AS DATE)" not in rewritten
+
+
+def test_msp_rewriter_keeps_exclusive_touching_ranges_separate():
+    event = pattern_event(
+        PatternType.NotMergingSelectionPredicates,
+        [
+            (
+                "SELECT * FROM orders "
+                "WHERE o_orderdate > DATE '1994-01-01' "
+                "AND o_orderdate < DATE '1994-02-01' "
+                "AND o_orderstatus = 'F'"
+            ),
+            (
+                "SELECT * FROM orders "
+                "WHERE o_orderdate > DATE '1994-02-01' "
+                "AND o_orderdate < DATE '1994-03-01' "
+                "AND o_orderstatus = 'F'"
+            ),
+        ],
+    )
+
+    rewritten = MSPRewriter().rewrite_pattern(event)
+
+    assert " OR " in rewritten
+    assert "o_orderdate > CAST('1994-01-01' AS DATE)" in rewritten
+    assert "o_orderdate < CAST('1994-02-01' AS DATE)" in rewritten
+    assert "o_orderdate > CAST('1994-02-01' AS DATE)" in rewritten
+    assert "o_orderdate < CAST('1994-03-01' AS DATE)" in rewritten
+
+
+def test_msp_rewriter_merges_numeric_ranges_by_numeric_order():
+    event = pattern_event(
+        PatternType.NotMergingSelectionPredicates,
+        [
+            "SELECT * FROM orders WHERE o_totalprice >= 2 AND o_totalprice < 10 AND o_orderstatus = 'F'",
+            "SELECT * FROM orders WHERE o_totalprice >= 10 AND o_totalprice < 20 AND o_orderstatus = 'F'",
+        ],
+    )
+
+    rewritten = MSPRewriter().rewrite_pattern(event)
+
+    assert "o_totalprice >= 2" in rewritten
+    assert "o_totalprice < 20" in rewritten
+    assert "o_totalprice >= 10" not in rewritten
+    assert "o_totalprice < 10" not in rewritten
