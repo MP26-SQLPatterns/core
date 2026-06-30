@@ -221,8 +221,6 @@ class MSPRewriter(Rewriter):
                 if common_expr
                 else range_expr
             )
-            print("MERGE SUCCESS")
-            print(final_where.sql())
         else:
             # or merge
             or_expr = expressions.or_(
