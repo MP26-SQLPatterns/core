@@ -233,13 +233,13 @@ class DashboardInformer(Informer):
         if concrete_events:
             concrete_items = "".join(f"""
                 <details class="concrete-pattern">
-                    <summary>Variant {idx + 1}</summary>
+                    <summary><b>Variant {idx + 1}:</b> {self._variant_description(event)}</summary>
                     {self._format_concrete_query_sequence(event.records)}
                 </details>
                 """ for idx, event in enumerate(concrete_events))
             concrete_section = f"""
             <details class="concrete-patterns">
-                <summary> Concrete pattern variants and suggested corrections.</summary>
+                <summary> <b>{len(concrete_events)} concrete pattern variant(s) and suggested corrections.</b></summary>
                 {concrete_items}
             </details>
             """
@@ -256,6 +256,40 @@ class DashboardInformer(Informer):
 
     def _format_query_sequence(self, records: list) -> str:
         return "<br>".join(record.sql for record in records)
+
+    def _variant_description(self, event: PatternEndEvent) -> str:
+        """Find a short description of the variant. Currently based on the literals that were replaced by mask_sql()."""
+        if not event.records:
+            return "unknown variant"
+
+        first_sql = event.records[0].sql.strip()
+        first_sql = re.sub(r"\s+", " ", first_sql)
+        escaped_sql = (
+            first_sql.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        )
+
+        literal_match = None
+        for m in _LITERAL_RE.finditer(escaped_sql):
+            literal = m.group(0)
+            if len(literal) == 1 and literal.isdigit():
+                continue
+            literal_match = m
+            break
+
+        if literal_match:
+            start = max(0, literal_match.start() - 20)
+            end = min(len(escaped_sql), literal_match.end() + 20)
+            snippet = escaped_sql[start:end]
+            if start > 0:
+                snippet = "..." + snippet
+            if end < len(escaped_sql):
+                snippet = snippet + "..."
+        else:
+            snippet = escaped_sql[:50]
+            if len(escaped_sql) > 50:
+                snippet += "..."
+
+        return self._highlight_literals(snippet)
 
     def _render_pattern_section(self, pattern_type, entries) -> str:
         sorted_entries = sorted(
@@ -338,7 +372,7 @@ class DashboardInformer(Informer):
                 </div>
                 <div class="query-col query-corrected">
                     <b>-- corrected query --</b>
-                    <pre><span class="corrected-placeholder"><!-- TODO: place the corrected query here --></span></pre>
+                    <pre><span class="corrected-placeholder">TODO: place the corrected query here </span></pre>
                 </div>
             </div>
             """
