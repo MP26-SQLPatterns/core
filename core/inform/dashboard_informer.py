@@ -7,7 +7,7 @@ import difflib
 from pathlib import Path
 from abc import ABC, abstractmethod
 from collections import defaultdict, Counter
-from core.models import PatternEndEvent, PatternEvent
+from core.models import PatternEndEvent, PatternEvent, PatternType
 from core.inform.informer import Informer
 from core.pattern_storage.pattern_storage import PatternStorage, StorageEntry
 
@@ -51,7 +51,7 @@ class DashboardModel:
         }
 
     # -----------------------------
-    # Distribution data (still needs events)
+    # Distribution data
     # -----------------------------
     def distributions(self):
         lengths = defaultdict(list)
@@ -72,7 +72,7 @@ class DashboardModel:
         }
 
     # -----------------------------
-    # Entry access
+    # Pattern Storage Entry access
     # -----------------------------
     def entries(self, pattern_type):
         return self.storage.get(pattern_type)
@@ -209,25 +209,36 @@ class DashboardInformer(Informer):
             self._render_pattern_section(t, model.entries(t)) for t in model.types()
         )
 
-    def _render_entry(self, entry: StorageEntry) -> str:
+    def _render_entry(
+        self, entry: StorageEntry, pattern_id: int, pattern_type: PatternType
+    ) -> str:
         reps = "<br>".join(entry.representative)
 
         return f"""
         <div class="card">
-            <p><b>Occurrences:</b> {entry.pattern_occurences}</p>
-            <p><b>Avg length:</b> {entry.average_pattern_length:.2f}</p>
+            <h3>Pattern {pattern_type.value}{pattern_id}</h3>
+            <p><b>Occurrences:</b> {entry.pattern_occurences} &emsp; <b>Avg length:</b> {entry.average_pattern_length:.2f}</p>
             <p><b>Representative queries:</b></p>
-            <pre>{self._format_queries(reps)}</pre>
+            <pre>{self._format_queries_placeholder(reps)}</pre>
         </div>
         """
 
     def _render_pattern_section(self, pattern_type, entries) -> str:
-        entry_cards = "".join(self._render_entry(e) for e in entries)
+        # whithin each section, sort the entries by their #occurences*length DESC
+        sorted_entries = sorted(
+            entries,
+            key=lambda e: e.pattern_occurences * e.average_pattern_length,
+            reverse=True,
+        )
+        entry_cards = "".join(
+            self._render_entry(e, idx + 1, pattern_type)
+            for idx, e in enumerate(sorted_entries)
+        )
 
         return f"""
         <details class="pattern-section" open>
             <summary class="pattern-summary">
-                {pattern_type.name} ({sum(e.pattern_occurences for e in entries)})
+                {pattern_type.name} ({sum(e.pattern_occurences for e in entries)} Patterns, {sum(e.total_number_of_queries for e in entries)} Queries in total)
             </summary>
 
             <section class="pattern-content">
@@ -248,18 +259,16 @@ class DashboardInformer(Informer):
     def _format_queries_placeholder(self, repr: str) -> str:
         normalized = repr.replace("<br>", "\n")
         queries = [
-            q.strip()
-            for q in re.split(r'(?i)(?=\bSELECT\b)', normalized)
-            if q.strip()
+            q.strip() for q in re.split(r"(?i)(?=\bSELECT\b)", normalized) if q.strip()
         ]
 
         out = []
         for i, query in enumerate(queries):
             sql = self._highlight_question_marks(query)
-            out.append(f"-- Query {i}\n{sql}")
+            out.append(f"<b>-- Query {i} --</b>\n{sql}")
 
         return "\n\n".join(out)
-    
+
     # -----------------------------
     # Charts
     # -----------------------------
