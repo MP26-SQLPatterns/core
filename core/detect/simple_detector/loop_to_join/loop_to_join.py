@@ -40,6 +40,7 @@ def _query_static_signature(record: LogRecord) -> str:
 class LoopToJoinBucket(simple_detector.Bucket):
     def __init__(self) -> None:
         super().__init__()
+        self.plus_one_found: bool | None = None
 
     @classmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
@@ -165,8 +166,9 @@ class LoopToJoinDetector(SimpleDetector):
             ]
         return super().handle_query(log_record)
 
-    def on_threshold_reached(self, bucket):
+    def on_threshold_reached(self, bucket) -> None:
         first_n = bucket.entries[0]
+
         for candidate in reversed(self._plus_one_buffer):
             if candidate.user_id != first_n.user_id:
                 continue
@@ -174,7 +176,10 @@ class LoopToJoinDetector(SimpleDetector):
                 continue
             if self.schema_match_records(candidate, first_n):
                 bucket.entries.insert(0, candidate)
-                break
+                bucket.plus_one_found = True
+                return
+
+        bucket.plus_one_found = False
 
     def schema_match_records(self, plus_one, first_n):
         return LoopToJoinBucket().schema_match(

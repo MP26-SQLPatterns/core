@@ -166,9 +166,11 @@ class SimpleDetector(Detector):
         then clean up indices and cache. Handles both decay and cap eviction."""
         if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
             self.on_threshold_reached(b)
-            events.append(
-                PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
-            )
+            # if the pattern type of the bucket is not loop to join, we don't need to check for plus_one_found
+            if self.PATTERN_TYPE != "LoopToJoin" or b.plus_one_found:
+                events.append(
+                    PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
+                )
         self.started_buckets.discard(b.id)
         self._remove_bucket_from_index(key, b)
         for record in b.entries:
@@ -191,6 +193,15 @@ class SimpleDetector(Detector):
         # ------ bucket time decay (iterate oldest-first from the back) ------
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
+
+                    
+            early_loop_to_join_evict = (
+                self.PATTERN_TYPE == "LoopToJoin"
+                and b.plus_one_found is not True
+                and len(b.entries) >= self.MINIMUM_PATTERN_LEN
+            )
+
+
             single_expired = (
                 len(b.entries) == 1
                 and b.last_updated < log_record.timestamp - self.SINGLE_TIME
@@ -238,15 +249,16 @@ class SimpleDetector(Detector):
                     len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
                     and bucket.id not in self.started_buckets
                 ):
-                    self.started_buckets.add(bucket.id)
                     self.on_threshold_reached(bucket)
-                    events.append(
-                        PatternStartEvent(
-                            id=bucket.id,
-                            type=self.PATTERN_TYPE,
-                            records=bucket.entries.copy(),
+                    if self.PATTERN_TYPE != "LoopToJoin" or b.plus_one_found:
+                        self.started_buckets.add(bucket.id)
+                        events.append(
+                            PatternStartEvent(
+                                id=bucket.id,
+                                type=self.PATTERN_TYPE,
+                                records=bucket.entries.copy(),
+                            )
                         )
-                    )
         else:
             bucket = self.BUCKET_CLASS()
             if bucket.matches(log_record):
