@@ -16,7 +16,7 @@ from core.detect.simple_detector.not_merging_projection_predicates.not_merging_p
 from core.detect.simple_detector.not_merging_selection_predicates.not_merging_selection_predicates import (
     NotMergingSelectionPredicatesDetector,
 )
-from core.inform.informer import StdOutInformer
+from core.inform.dashboard_informer import DashboardInformer
 from core.models import PatternEvent
 from core.models import PatternType
 from core.workload import get_log_stream
@@ -41,14 +41,16 @@ def main():
     workload = load_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    #detector_orchestrator.load_detector(LoopToJoinDetector())
+    detector_orchestrator.load_detector(LoopToJoinDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
-    #detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE
+        for detector in detector_orchestrator.detectors
+        if detector.PATTERN_TYPE is not None
     }
 
-    informer = StdOutInformer()
+    informer = DashboardInformer()
     rewriters = Rewriters()
 
     log_stream = get_log_stream(workload)
@@ -66,7 +68,7 @@ def main():
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
-    informer.inform(current_events)
+    informer.inform(current_events, final=True)
 
     
 
