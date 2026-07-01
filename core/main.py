@@ -19,9 +19,9 @@ from core.inform.dashboard_informer import DashboardInformer
 from core.models import PatternEvent
 from core.models import PatternType
 from core.workload import get_log_stream
-from core.workload import load_workload
+from core.workload import load_workload, load_sap_workload
 
-WORKLOAD = "default"
+# WORKLOAD = "tiny"
 INCLUDE_LOOKALIKES = False
 
 
@@ -37,8 +37,10 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 
 def main():
     setup_logging(logging.INFO)
-    workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
-    workload = load_workload(workload_path)
+    # workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
+    workload_path = Path(__file__).parent.parent / "workloads" / "20260630-erpsim-trace.csv"
+    # workload = load_workload(workload_path)
+    workload = load_sap_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())

@@ -35,7 +35,7 @@ class Manifest:
 
 @dataclass
 class Workload:
-    manifest: Manifest
+    manifest: Manifest | None
     entries: list[WorkloadEntry]
 
 
