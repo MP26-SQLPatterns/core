@@ -80,7 +80,7 @@ CLAUSE_CONFIG = {
 
 class Bucket:
     def __init__(self, id=None) -> None:
-        self.entries = []
+        self.entries: list[LogRecord] = []
         self.last_updated = None
         self.id = id if id else str(uuid4())
         self.hash: int | None = None

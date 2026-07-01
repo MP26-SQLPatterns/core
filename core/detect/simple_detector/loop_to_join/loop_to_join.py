@@ -169,10 +169,10 @@ class LoopToJoinDetector(SimpleDetector):
             return
 
         first_n = bucket.entries[0]
-        bucket_entry_ids = {id(e) for e in bucket.entries}
+        bucket_entry_ids = {e.idx for e in bucket.entries}
 
         for candidate in reversed(self._plus_one_buffer):
-            if id(candidate) in bucket_entry_ids:
+            if candidate.idx in bucket_entry_ids:
                 continue
             if candidate.user_id != first_n.user_id:
                 continue
