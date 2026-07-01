@@ -39,6 +39,7 @@ def setup_logging(level: int = logging.DEBUG) -> None:
 
 def main():
     setup_logging(logging.INFO)
+    logging.getLogger("informer").setLevel(logging.DEBUG)
     # workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload_path = Path(__file__).parent.parent / "workloads" / "20260630-erpsim-trace.csv"
     # workload = load_workload(workload_path)
@@ -54,14 +55,15 @@ def main():
         if detector.PATTERN_TYPE is not None
     }
 
-    informer = StdOutInformer()
+    informer = DashboardInformer()
 
     log_stream = get_log_stream(workload)
     # print sample of log stream
-    for i, log_record in enumerate(log_stream):
+    for i, log_record in enumerate(get_log_stream(workload)):
         if i >= 5:
             break
         print(f"Sample log record {i}: {log_record}")
+
 
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for i, log_record in enumerate(tqdm.tqdm(log_stream, total=len(workload.entries))):
@@ -70,16 +72,13 @@ def main():
         for detector, detector_events in events.items():
             current_events.extend(detector_events)
             events_per_detector[detector].extend(detector_events)
-        if current_events:
-            informer.inform(current_events)
 
     current_events: list[PatternEvent] = []
     for detector in detector_orchestrator.detectors:
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
-    #informer.inform(current_events, final=True)
-    informer.inform(current_events)
+    informer.inform(current_events, final=True)
 
     # checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     # all_events: list[PatternEvent] = []
