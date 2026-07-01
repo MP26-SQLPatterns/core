@@ -9,7 +9,12 @@ from core.models import PatternType
 
 # Clauses that must be identical across all members of a pattern instance.
 # These form both the bucket hash and the fast-path equality check in matches().
-_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING") #TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
+_STATIC_CLAUSES = (
+    "FROM",
+    "GROUP BY",
+    "ORDER BY",
+    "HAVING",
+)  # TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
 
 
 def _query_static_signature(record: LogRecord) -> str:
@@ -23,7 +28,7 @@ def _query_static_signature(record: LogRecord) -> str:
 
 
 # ---------------------------------------------------------------------------
-# REGEX helpers 
+# REGEX helpers
 # ---------------------------------------------------------------------------
 
 DECOMPOSED_RANGE_REGEX = re.compile(
@@ -43,14 +48,15 @@ DECOMPOSED_LIST_REGEX = re.compile(
     r"""
     \bWHERE\b
     .*?
-    (?P<col1>[\w\.]+)\s*=\s*'(?P<literal1>[A-Z ]*)'
+    (?P<col1>"?[\w.]+"?)\s*=\s*(?P<literal1>'[^']*'|[\w.]+)
     .*?
     AND
     .*?
-    (?P<col2>[\w\.]+)\s*=\s*'(?P<literal2>[A-Z ]*)'
+    (?P<col2>"?[\w.]+"?)\s*=\s*(?P<literal2>'[^']*'|[\w.]+)
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
+
 
 def extract_date_range(sql: str):
     match = DECOMPOSED_RANGE_REGEX.search(sql)
@@ -69,6 +75,12 @@ def extract_date_range(sql: str):
     }
 
 
+def _clean_literal(raw: str) -> str:
+    if raw.startswith("'") and raw.endswith("'"):
+        return raw[1:-1]
+    return raw
+
+
 def extract_list_literal(sql: str):
     match = DECOMPOSED_LIST_REGEX.search(sql)
     if not match:
@@ -79,8 +91,8 @@ def extract_list_literal(sql: str):
     return {
         "col1": col1,
         "col2": col2,
-        "literal1": match.group("literal1"),
-        "literal2": match.group("literal2"),
+        "literal1": _clean_literal(match.group("literal1")),
+        "literal2": _clean_literal(match.group("literal2")),
     }
 
 
@@ -103,7 +115,9 @@ def is_range_subpattern(current_sql: str, base_sql: str):
         base_range["earlier_date"] == current_range["later_date"]
     ):
         dates_match = False
-
+    if dates_match:
+        #print(f"Found range subpattern: base={base_range}, current={current_range}")
+        pass
     return dates_match
 
 
@@ -118,8 +132,11 @@ def is_list_subpattern(current_sql: str, base_sql: str):
         current_list["col1"],
         current_list["col2"],
     }
-
+    if lists_match:
+        #print( f"Found list subpattern: base={base_list}, current={current_list}")
+        pass
     return lists_match
+
 
 # ---------------------------------------------------------------------------
 # Bucket
@@ -137,7 +154,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
     def _base_clauses(self, clause: str) -> frozenset[str]:
         """Return cached clause set for the current base entry"""
-    
+
         if clause not in self.cached_clauses:
             self.cached_clauses[clause] = cached_extract_clause_set(
                 self.entries[-1], clause
@@ -152,7 +169,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         for clause in _STATIC_CLAUSES:
             if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
                 return False
-        
+
         # unified WHERE diff check — replaces all three regex subpattern checks
         current_where = cached_extract_clause_set(query, "WHERE")
         base_where = self._base_clauses("WHERE")
@@ -163,8 +180,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
         differences = current_where.symmetric_difference(base_where)
 
-        
-        if (not 0 < len(differences) <= 4):
+        if not 0 < len(differences) <= 4:
             return False
 
         # --- Slow path: subpattern checks (regex-heavy) ----------------------

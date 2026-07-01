@@ -16,6 +16,8 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
     NotMergingSelectionPredicatesDetector,
 )
 from core.inform.dashboard_informer import DashboardInformer
+from core.inform.informer import Informer
+from core.inform.std_out_informer import StdOutInformer
 from core.models import PatternEvent
 from core.models import PatternType
 from core.workload import get_log_stream
@@ -43,8 +45,8 @@ def main():
     workload = load_sap_workload(workload_path)
 
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
-    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    # detector_orchestrator.load_detector(LoopToJoinDetector())
+    # detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
@@ -52,9 +54,15 @@ def main():
         if detector.PATTERN_TYPE is not None
     }
 
-    informer = DashboardInformer()
+    informer = StdOutInformer()
 
     log_stream = get_log_stream(workload)
+    # print sample of log stream
+    for i, log_record in enumerate(log_stream):
+        if i >= 5:
+            break
+        print(f"Sample log record {i}: {log_record}")
+
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     for i, log_record in enumerate(tqdm.tqdm(log_stream, total=len(workload.entries))):
         events = detector_orchestrator.handle_query(log_record)
@@ -70,13 +78,14 @@ def main():
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
-    informer.inform(current_events, final=True)
+    #informer.inform(current_events, final=True)
+    informer.inform(current_events)
 
-    checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
-    all_events: list[PatternEvent] = []
-    for events in events_per_detector.values():
-        all_events.extend(events)
-    checker.check(all_events, pattern_types=enabled_pattern_types)
+    # checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
+    # all_events: list[PatternEvent] = []
+    # for events in events_per_detector.values():
+    #    all_events.extend(events)
+    # checker.check(all_events, pattern_types=enabled_pattern_types)
 
 
 if __name__ == "__main__":

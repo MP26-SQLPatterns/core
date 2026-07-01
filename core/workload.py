@@ -70,16 +70,20 @@ def load_sap_workload(path: Path) -> Workload:
     entries: list[WorkloadEntry] = []
     with open(path, encoding="cp1252") as fp:
         for i, line in enumerate(fp):
-            if i == 0:
-                continue  #  skip header
-            record = _parse_sap_line(line, idx=i - 1)
+            if i <= 1:
+                continue  #  skip header and first line
+            record = _parse_sap_line(line, idx=i - 2)
             if record is None:
+                continue
+            # if the record is not a SELECT statement, we ignore it
+            if not record.sql.strip().lower().startswith("select"):
                 continue
             entries.append(
                 WorkloadEntry(
                     idx=len(entries),
                     ts=record.timestamp,
-                    sql=record.sql,
+                    # remove escaped single quotes from the SQL statement
+                    sql=record.sql.replace("\'", ""),
                     user_id=record.user_id,
                     pattern=None,
                     lookalike_for=None,

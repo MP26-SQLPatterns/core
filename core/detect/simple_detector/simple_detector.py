@@ -120,9 +120,9 @@ class SimpleDetector(Detector):
     SEND_START_EVENT_THRESHOLD = None
 
     USE_BUCKET_INDICES = True
-    MAX_NUM_BUCKETS = 200
-    SINGLE_TIME = 1000
-    PARTNERED_TIME = 500
+    MAX_NUM_BUCKETS = 20
+    SINGLE_TIME = 100
+    PARTNERED_TIME = 200
     TIME_TO_DECAY = 100000
 
     # ------------------------------------------------------------------
