@@ -643,9 +643,6 @@ class DashboardInformer(Informer):
         </head>
         <body>
             <h1>Antipattern Dashboard</h1>
-            <p>We tested your log records for antipatterns (specifically, LoopToJoin, NotMergingProjectionPredicates, NotMergingSelectionPredicates):</p>
-            <p>For each antipattern, we show statistics about how many times it was detected, how many log records were involved, and distributions of their lengths and durations. You can also expand each antipattern type to see detailed information about each occurrence, including the queries involved and how they evolved. The differences between two consecutive queries are highlighted.</p>
-            <h2>Statistics</h2>
             {charts}
             <h2>Detailed Antipattern Occurences</h2>
             {sections}
