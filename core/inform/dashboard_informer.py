@@ -226,7 +226,6 @@ class DashboardInformer(Informer):
         pattern_type: PatternType,
         concrete_events: list = None,
     ) -> str:
-        reps = "<br>".join(entry.representative)
         concrete_events = concrete_events or []
 
         concrete_section = ""
@@ -249,7 +248,7 @@ class DashboardInformer(Informer):
             <h3>Pattern {pattern_type.value}{pattern_id}</h3>
             <p><b>Occurrences:</b> {entry.pattern_occurences} &emsp; <b>Avg length:</b> {entry.average_pattern_length:.2f} &emsp; <b>Variants:</b> {len(concrete_events)}</p>
             <p><b>Representative queries:</b></p>
-            <pre>{self._format_queries_placeholder(reps)}</pre>
+            <pre>{self._format_queries_placeholder(entry.representative)}</pre>
             {concrete_section}
         </div>
         """
@@ -334,17 +333,11 @@ class DashboardInformer(Informer):
     # -----------------------------
     # Query formatting
     # -----------------------------
-    def _format_queries(self, repr: str) -> str:
-        return self._format_queries_placeholder(repr)
-
     def _highlight_question_marks(self, sql: str) -> str:
         return sql.replace("?", "<span class='question-mark'>?</span>")
 
-    def _format_queries_placeholder(self, repr: str) -> str:
-        normalized = repr.replace("<br>", "\n")
-        queries = [
-            q.strip() for q in re.split(r"(?i)(?=\bSELECT\b)", normalized) if q.strip()
-        ]
+    def _format_queries_placeholder(self, repr: list[str]) -> str:
+        queries = [q.strip() for q in repr if q.strip()]
 
         out = []
         for i, query in enumerate(queries):
