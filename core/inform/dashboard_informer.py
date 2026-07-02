@@ -2,49 +2,68 @@ import logging
 import webbrowser
 import json
 import math
+import re
 import difflib
 from pathlib import Path
 from abc import ABC, abstractmethod
 from collections import defaultdict, Counter
-from core.models import PatternEndEvent, PatternEvent
+from core.models import PatternEndEvent, PatternEvent, PatternType
 from core.inform.informer import Informer
+from core.pattern_storage.pattern_storage import (
+    PatternStorage,
+    StorageEntry,
+    mask_sql,
+    _LITERAL_RE,
+)
 
 logger = logging.getLogger("informer")
 
 
 # =========================================================
-# Data Model (aggregation layer)                            # TODO: can be replaced in the future once we have the pattern storage implemented
+# Data Model (aggregation layer)
 # =========================================================
 
 
 class DashboardModel:
     """
-    Aggregates PatternEndEvents for dashboard rendering.
+    Read-only adapter over PatternStorage for dashboard rendering.
     """
 
-    def __init__(self, events: list[PatternEvent]):
+    def __init__(self, storage: PatternStorage, events: list[PatternEndEvent]):
+        self.storage = storage
+        self._events = events
+
         self.events_by_type = defaultdict(list)
         for e in events:
             self.events_by_type[e.type].append(e)
 
-    def types(self):
-        return self.events_by_type.keys()
-
-    def bursts(self, pattern_type):
-        return self.events_by_type[pattern_type]
-
+    # -----------------------------
+    # High-level stats (from storage)
+    # -----------------------------
     def stats(self):
-        instance_counts = Counter()
-        line_counts = Counter()
+        instance_counts = {}
+        line_counts = {}
+
+        for pattern_type, entries in self.storage._store.items():
+            name = pattern_type.name
+
+            instance_counts[name] = sum(e.pattern_occurences for e in entries)
+            line_counts[name] = sum(e.total_number_of_queries for e in entries)
+
+        return {
+            "instance_counts": instance_counts,
+            "line_counts": line_counts,
+        }
+
+    # -----------------------------
+    # Distribution data
+    # -----------------------------
+    def distributions(self):
         lengths = defaultdict(list)
         durations = defaultdict(list)
 
         for t, events in self.events_by_type.items():
             name = t.name
-
-            instance_counts[name] = len(events)
-            line_counts[name] = sum(len(e.records) for e in events)
-
             for e in events:
                 if not e.records:
                     continue
@@ -53,11 +72,21 @@ class DashboardModel:
                 durations[name].append(e.records[-1].timestamp - e.records[0].timestamp)
 
         return {
-            "instance_counts": instance_counts,
-            "line_counts": line_counts,
             "lengths": lengths,
             "durations": durations,
         }
+
+    # -----------------------------
+    # Pattern Storage Entry access
+    # -----------------------------
+    def entries(self, pattern_type):
+        return self.storage.get(pattern_type)
+
+    def types(self):
+        return self.storage._store.keys()
+
+    def bursts(self, pattern_type):
+        return self.events_by_type[pattern_type]
 
 
 # =========================================================
@@ -131,21 +160,34 @@ class DashboardInformer(Informer):
     Builds an HTML dashboard from PatternEndEvents.
     """
 
-    def __init__(self, output_path: str = "dashboard.html", auto_open: bool = True):
+    def __init__(
+        self,
+        storage: PatternStorage,
+        output_path: str = "dashboard.html",
+        auto_open: bool = True,
+    ):
+        self.storage = storage
         self.output_path = Path(output_path)
         self.auto_open = auto_open
         self._opened = False
         self._events: list[PatternEndEvent] = []
+        self._events_by_type: dict = defaultdict(list)
 
-    # -----------------------------
-    # Public API
-    # -----------------------------
+        # -----------------------------
+        # Public API
+        # -----------------------------
+
     def inform(self, events: list[PatternEvent], final: bool = False):
         new = [e for e in events if isinstance(e, PatternEndEvent)]
         if not new:
             return
 
+        self.storage.record_many(new)
+
         self._events.extend(new)
+        for e in new:
+            self._events_by_type[e.type].append(e)
+
         self._write_dashboard()
 
         if final and self.auto_open and not self._opened:
@@ -156,15 +198,16 @@ class DashboardInformer(Informer):
     # Build pipeline
     # -----------------------------
     def _write_dashboard(self):
-        model = DashboardModel(self._events)
+        model = DashboardModel(self.storage, self._events)
         html = self._render(model)
         self.output_path.write_text(html, encoding="utf-8")
 
     def _render(self, model: DashboardModel) -> str:
         stats = model.stats()
+        dists = model.distributions()
 
         return self._html_template(
-            charts=self._render_charts(stats),
+            charts=self._render_charts(stats, dists),
             sections=self._render_sections(model),
         )
 
@@ -173,81 +216,172 @@ class DashboardInformer(Informer):
     # -----------------------------
     def _render_sections(self, model: DashboardModel) -> str:
         return "".join(
-            self._render_pattern_section(t, model.bursts(t)) for t in model.types()
+            self._render_pattern_section(t, model.entries(t)) for t in model.types()
         )
 
-    def _render_pattern_section(self, pattern_type, bursts) -> str:
-        cards = "".join(self._render_burst(b) for b in bursts)
+    def _render_entry(
+        self,
+        entry: StorageEntry,
+        pattern_id: int,
+        pattern_type: PatternType,
+        concrete_events: list = None,
+    ) -> str:
+        concrete_events = concrete_events or []
 
-        # description texts, specific to the pattern type
-        description = "No description available for this pattern type."
-        if pattern_type.name == "LoopToJoin":
-            description = "This pattern indicates that a loop of queries is being executed, which could potentially be optimized into a single JOIN query. Each occurrence represents a sequence of similar queries that share a common structure but differ in specific values (e.g., different parameters)."
-        elif pattern_type.name == "NotMergingProjectionPredicates":
-            description = "This pattern indicates that there are multiple queries that could potentially be merged into a single query with combined projection and predicate logic. Each occurrence represents a set of queries that access the same tables and could be optimized by merging their logic together."
-        elif pattern_type.name == "NotMergingSelectionPredicates":
-            description = "This pattern indicates that there are multiple queries that could potentially be merged into a single query with combined selection predicates. Each occurrence represents a set of queries that access the same tables and could be optimized by merging their selection logic together."
-        else:
-            description = "No description available for this pattern type."
+        concrete_section = ""
+        if concrete_events:
+            concrete_items = "".join(f"""
+                <details class="concrete-pattern">
+                    <summary><b>Variant {idx + 1}:</b> {self._variant_description(event)}</summary>
+                    {self._format_concrete_query_sequence(event.records)}
+                </details>
+                """ for idx, event in enumerate(concrete_events))
+            concrete_section = f"""
+            <details class="concrete-patterns">
+                <summary> <b>{len(concrete_events)} concrete pattern variant(s) and suggested corrections.</b></summary>
+                {concrete_items}
+            </details>
+            """
+
         return f"""
-        <details class="pattern-section" open>
-            <summary class="pattern-summary">
-                {pattern_type.name} ({len(bursts)})
-            </summary>
+        <div class="card">
+            <h3>Pattern {pattern_type.value}{pattern_id}</h3>
+            <p><b>Occurrences:</b> {entry.pattern_occurences} &emsp; <b>Avg length:</b> {entry.average_pattern_length:.2f} &emsp; <b>Variants:</b> {len(concrete_events)}</p>
+            <p><b>Representative queries:</b></p>
+            <pre>{self._format_queries_placeholder(entry.representative)}</pre>
+            {concrete_section}
+        </div>
+        """
 
+    def _format_query_sequence(self, records: list) -> str:
+        return "<br>".join(record.sql for record in records)
+
+    def _variant_description(self, event: PatternEndEvent) -> str:
+        """Find a short description of the variant. Currently based on the literals that were replaced by mask_sql()."""
+        if not event.records:
+            return "unknown variant"
+
+        first_sql = event.records[0].sql.strip()
+        first_sql = re.sub(r"\s+", " ", first_sql)
+        escaped_sql = (
+            first_sql.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        )
+
+        literal_match = None
+        for m in _LITERAL_RE.finditer(escaped_sql):
+            literal = m.group(0)
+            if len(literal) == 1 and literal.isdigit():
+                continue
+            literal_match = m
+            break
+
+        if literal_match:
+            start = max(0, literal_match.start() - 20)
+            end = min(len(escaped_sql), literal_match.end() + 20)
+            snippet = escaped_sql[start:end]
+            if start > 0:
+                snippet = "..." + snippet
+            if end < len(escaped_sql):
+                snippet = snippet + "..."
+        else:
+            snippet = escaped_sql[:50]
+            if len(escaped_sql) > 50:
+                snippet += "..."
+
+        return self._highlight_literals(snippet)
+
+    def _render_pattern_section(self, pattern_type, entries) -> str:
+        sorted_entries = sorted(
+            entries,
+            key=lambda e: e.pattern_occurences * e.average_pattern_length,
+            reverse=True,
+        )
+        events_for_type = self._events_by_type.get(pattern_type, [])
+        entry_cards = "".join(
+            self._render_entry(
+                e,
+                idx + 1,
+                pattern_type,
+                self._find_concrete_events(e, events_for_type),
+            )
+            for idx, e in enumerate(sorted_entries)
+        )
+
+        return f"""
+        <details class="pattern-section">
+            <summary class="pattern-summary">
+                {pattern_type.name} ({sum(e.pattern_occurences for e in entries)} Patterns, {sum(e.total_number_of_queries for e in entries)} Queries in total)
+            </summary>
             <section class="pattern-content">
-                <p class="pattern-description">{description}</p>
-                {cards}
+                {entry_cards}
             </section>
         </details>
         """
 
-    def _render_burst(self, e: PatternEndEvent) -> str:
-        if not e.records:
-            return ""
+    def _matches_entry(self, entry: StorageEntry, event: PatternEvent) -> bool:
+        match_n = min(self.storage.match_n, len(entry.representative))
+        if match_n == 0:
+            return False
+        fps = [mask_sql(r.sql) for r in event.records[:match_n]]
+        return fps == entry.representative[:match_n]
 
-        start = e.records[0].timestamp
-        end = e.records[-1].timestamp
-
-        return f"""
-        <div class="card">
-            <p><b>Size:</b> {len(e.records)}</p>
-            <p><b>Duration:</b> {end - start}</p>
-            <p><b>Start idx:</b> {e.records[0].idx}</p>
-
-            <details>
-                <summary>Queries</summary>
-                <pre>{self._format_queries_diff(e)}</pre>
-            </details>
-        </div>
-        """
+    def _find_concrete_events(self, entry: StorageEntry, events: list) -> list:
+        if not events:
+            return []
+        return [event for event in events if self._matches_entry(entry, event)]
 
     # -----------------------------
     # Query formatting
     # -----------------------------
-    def _format_queries_diff(self, event: PatternEndEvent) -> str:
-        out = []
-        for i, r in enumerate(event.records):
-            sql = r.sql
-            if i > 0:
-                sql = SQLDiffFormatter.diff(event.records[i - 1].sql, sql)
+    def _highlight_question_marks(self, sql: str) -> str:
+        return sql.replace("?", "<span class='question-mark'>?</span>")
 
-            out.append(f"-- Query {i}\n{sql}")
+    def _format_queries_placeholder(self, repr: list[str]) -> str:
+        queries = [q.strip() for q in repr if q.strip()]
+
+        out = []
+        for i, query in enumerate(queries):
+            sql = self._highlight_question_marks(query)
+            out.append(f"<b>-- Query {i} --</b>\n{sql}")
 
         return "\n\n".join(out)
+
+    def _highlight_literals(self, sql: str) -> str:
+        """Highlight exactly the substrings mask_sql() would replace; uses the same regex"""
+        return _LITERAL_RE.sub(
+            lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql
+        )
+
+    def _format_concrete_query_sequence(self, records: list) -> str:
+        originals = "\n\n".join(
+            f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}"
+            for i, record in enumerate(records)
+        )
+
+        return f"""
+            <div class="query-pair">
+                <div class="query-col query-original">
+                    <pre>{originals}</pre>
+                </div>
+                <div class="query-col query-corrected">
+                    <b>-- corrected query --</b>
+                    <pre><span class="corrected-placeholder">TODO: place the corrected query here </span></pre>
+                </div>
+            </div>
+            """
 
     # -----------------------------
     # Charts
     # -----------------------------
-    def _render_charts(self, stats: dict) -> str:
+    def _render_charts(self, stats: dict, dists: dict) -> str:
         length_bins = defaultdict(lambda: defaultdict(int))
         duration_bins = defaultdict(lambda: defaultdict(int))
 
-        for t, values in stats["lengths"].items():
+        for t, values in dists["lengths"].items():
             for v in values:
                 length_bins[t][Binning.length_bin(v)] += 1
 
-        for t, values in stats["durations"].items():
+        for t, values in dists["durations"].items():
             for v in values:
                 duration_bins[t][Binning.duration_bin(v)] += 1
 
@@ -494,13 +628,21 @@ class DashboardInformer(Informer):
                     margin-bottom: 12px;
                     color: #444;
                 }}
+                span.question-mark {{
+                    background: #ffea75;
+                    color: #000;
+                    padding: 0 2px;
+                    border-radius: 3px;
+                }}
+                .query-pair {{display: flex; gap: 12px; margin-bottom: 8px; }}
+                .query-col {{ flex: 1; min-width: 0; }}
+                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px; color: #888; }}
+                .corrected-placeholder {{ font-style: italic; }}
+                .missing-note {{ color: #b35c00; font-size: 0.9em; }}
         </style>
         </head>
         <body>
             <h1>Antipattern Dashboard</h1>
-            <p>We tested your log records for antipatterns (specifically, LoopToJoin, NotMergingProjectionPredicates, NotMergingSelectionPredicates):</p>
-            <p>For each antipattern, we show statistics about how many times it was detected, how many log records were involved, and distributions of their lengths and durations. You can also expand each antipattern type to see detailed information about each occurrence, including the queries involved and how they evolved. The differences between two consecutive queries are highlighted.</p>
-            <h2>Statistics</h2>
             {charts}
             <h2>Detailed Antipattern Occurences</h2>
             {sections}

@@ -26,7 +26,6 @@ WORKLOAD = "default"
 INCLUDE_LOOKALIKES = False
 
 
-
 def setup_logging(level: int = logging.DEBUG) -> None:
     logging.basicConfig(
         level=level,
@@ -43,15 +42,16 @@ def main():
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
+    detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
+    detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
         detector.PATTERN_TYPE
         for detector in detector_orchestrator.detectors
         if detector.PATTERN_TYPE is not None
     }
 
-    informer = DashboardInformer()
-
     pattern_storage = PatternStorage(3)
+    informer = DashboardInformer(storage=pattern_storage)
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
@@ -69,14 +69,14 @@ def main():
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
-    informer.inform(current_events, final=True)
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
     all_events: list[PatternEvent] = []
     for events in events_per_detector.values():
         for event in events:
-                pattern_storage.record(event)
+            pattern_storage.record(event)
         all_events.extend(events)
+    informer.inform(current_events, final=True)
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
