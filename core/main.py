@@ -19,6 +19,7 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
 )
 from core.inform.dashboard_informer import DashboardInformer
 from core.inform.query_benchmarker import QueryBenchmarker
+from core.inform.result_count_checker import ResultCountChecker
 from core.models import PatternEvent, PatternEndEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
@@ -93,9 +94,22 @@ def main():
     benchmarker = QueryBenchmarker(db_connection)
     for event, rewritten_event in zip(all_events, rewritten):
         event_sql_list = [r.sql for r in event.records]
+        event_result_counts = benchmarker.result_counts(event_sql_list)
         print("Event", benchmarker.benchmark(event_sql_list))
         print("Event (txn)", benchmarker.benchmark(event_sql_list, as_transaction=True))
-        print("Event (rewritten)",benchmarker.benchmark([rewritten_event]))
+        if rewritten_event is None:
+            print("Event (rewritten) skipped")
+        else:
+            rewritten_benchmark = benchmarker.benchmark([rewritten_event])
+            accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
+            print("Event (rewritten)", rewritten_benchmark)
+            print("Event (rewritten result count accurate)", accuracy)
+            if accuracy is False:
+                print("Original queries (first 2):")
+                for query in event_sql_list[:2]:
+                    print(query)
+                print("Rewritten query:")
+                print(rewritten_event)
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 

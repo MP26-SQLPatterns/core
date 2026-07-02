@@ -19,6 +19,9 @@ class QueryBenchmarker:
 
         return stats.mean(durations), stats.variance(durations), stats.stdev(durations), n_results
 
+    def result_counts(self, queries: list[str]) -> list[int]:
+        return [len(self.conn.sql(q).fetchall()) for q in queries]
+
 
     def _run_queries(self, queries: list[str]) -> int:
         len_sum = 0

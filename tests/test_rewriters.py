@@ -3,6 +3,8 @@ import sqlglot
 from core.correct.rewriter import LTJRewriter
 from core.correct.rewriter import MPPRewriter
 from core.correct.rewriter import MSPRewriter
+from core.correct.rewriter import Rewriters
+from core.inform.result_count_checker import ResultCountChecker
 from core.models import LogRecord
 from core.models import PatternEndEvent
 from core.models import PatternType
@@ -123,6 +125,74 @@ def test_ltj_rewriter_uses_fk_table_when_loop_query_starts_with_another_table():
     assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
     assert "o_custkey = 57328" not in rewritten
     assert "l_orderkey = o_orderkey" in rewritten
+
+
+def test_ltj_rewriter_uses_sqlglot_table_extraction_with_group_by_columns():
+    event = pattern_event(
+        PatternType.LoopToJoin,
+        [
+            "SELECT c_custkey FROM customer WHERE c_mktsegment = 'BUILDING'",
+            """SELECT
+    l_orderkey,
+    sum(l_extendedprice * (1 - l_discount)) AS revenue,
+    o_orderdate,
+    o_shippriority
+FROM orders, lineitem
+WHERE o_custkey   = 94115
+  AND l_orderkey  = o_orderkey
+  AND o_orderdate < DATE '1995-03-09'
+  AND l_shipdate  > DATE '1995-03-09'
+GROUP BY l_orderkey, o_orderdate, o_shippriority""",
+        ],
+    )
+
+    rewritten = LTJRewriter().rewrite_pattern(event)
+
+    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "o_custkey = 94115" not in rewritten
+    assert "c_mktsegment = 'BUILDING'" in rewritten
+
+
+def test_rewriters_return_none_for_nested_select_queries():
+    event = pattern_event(
+        PatternType.NotMergingProjectionPredicates,
+        [
+            "SELECT c_custkey FROM customer WHERE c_custkey IN (SELECT o_custkey FROM orders)",
+            "SELECT c_name FROM customer WHERE c_custkey IN (SELECT o_custkey FROM orders)",
+        ],
+    )
+
+    assert Rewriters().rewrite([event]) == [None]
+
+
+def test_result_count_accuracy_uses_pattern_specific_constraints():
+    ltj_event = pattern_event(PatternType.LoopToJoin, ["SELECT c_custkey FROM customer", "SELECT * FROM orders"])
+    mpp_event = pattern_event(
+        PatternType.NotMergingProjectionPredicates,
+        ["SELECT c_custkey FROM customer", "SELECT c_name FROM customer"],
+    )
+    msp_event = pattern_event(
+        PatternType.NotMergingSelectionPredicates,
+        ["SELECT * FROM orders WHERE o_orderstatus = 'F'", "SELECT * FROM orders WHERE o_orderstatus = 'O'"],
+    )
+
+    assert ResultCountChecker.expected_rewritten_result_count(ltj_event, [10, 3, 4]) == 7
+    assert ResultCountChecker.expected_rewritten_result_count(mpp_event, [5, 5, 5]) == 5
+    assert ResultCountChecker.expected_rewritten_result_count(msp_event, [2, 3, 4]) == 9
+
+    assert ResultCountChecker.is_accurate(ltj_event, [10, 3, 4], 7)
+    assert ResultCountChecker.is_accurate(mpp_event, [5, 5, 5], 5)
+    assert ResultCountChecker.is_accurate(msp_event, [2, 3, 4], 9)
+
+
+def test_result_count_accuracy_is_unknown_for_mpp_with_mismatched_original_counts():
+    event = pattern_event(
+        PatternType.NotMergingProjectionPredicates,
+        ["SELECT c_custkey FROM customer", "SELECT c_name FROM customer"],
+    )
+
+    assert ResultCountChecker.expected_rewritten_result_count(event, [5, 6]) is None
+    assert ResultCountChecker.is_accurate(event, [5, 6], 5) is None
 
 
 def test_mpp_rewriter_merges_projection_predicates():

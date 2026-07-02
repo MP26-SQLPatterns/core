@@ -1,5 +1,3 @@
-import re
-
 import sqlglot
 import sqlglot.expressions as expressions
 
@@ -14,16 +12,27 @@ class Rewriter:
 
 
 class LTJRewriter(Rewriter):
-    TABLE_NAME_REGEX = re.compile(
-        rf"(?is)(?:\bFROM|,)\s*([A-Za-z_][A-Za-z0-9_.$]*)(?=\s*(?:,|{simple_detector.CLAUSE_BOUNDARY}|\Z))"
-    )
+    @staticmethod
+    def table_names_from_parsed(parsed) -> list[str]:
+        return [table.name for table in parsed.find_all(expressions.Table)]
+
+    @staticmethod
+    def table_names(query) -> list[str]:
+        return LTJRewriter.table_names_from_parsed(sqlglot.parse_one(query))
 
     @staticmethod
     def match_query(query) -> str:
-        match = LTJRewriter.TABLE_NAME_REGEX.search(query)
-        if not match:
+        table_names = LTJRewriter.table_names_from_parsed(sqlglot.parse_one(query))
+        if not table_names:
             raise ValueError
-        return match.group(1)
+        return table_names[0]
+
+    @staticmethod
+    def match_parsed(parsed) -> str:
+        table_names = LTJRewriter.table_names_from_parsed(parsed)
+        if not table_names:
+            raise ValueError
+        return table_names[0]
 
     def keys_from_schema(self, table, join_table) -> tuple[str, str]:
         keys = relationship_keys(table, join_table)
@@ -35,22 +44,22 @@ class LTJRewriter(Rewriter):
     def rewrite_pattern(self, event: PatternEvent) -> str:
         initial_record = event.records[0].sql
         second_record = event.records[1].sql
+        parsed_initial_record = sqlglot.parse_one(initial_record)
+        parsed_second_record = sqlglot.parse_one(second_record)
 
-        join_table_name = self.match_query(initial_record)
+        join_table_name = self.match_parsed(parsed_initial_record)
         table_name = None
         join_where_key = None
         join_on_key = None
-        for candidate_table_name in self.TABLE_NAME_REGEX.findall(second_record):
+        for candidate_table_name in self.table_names_from_parsed(parsed_second_record):
             keys = relationship_keys(candidate_table_name, join_table_name)
             if keys is not None:
                 table_name = candidate_table_name
                 join_where_key, join_on_key = keys
                 break
         if table_name is None:
-            table_name = self.match_query(second_record)
+            table_name = self.match_parsed(parsed_second_record)
             join_where_key, join_on_key = self.keys_from_schema(table_name, join_table_name)
-
-        parsed_second_record = sqlglot.parse_one(second_record)
 
         def transformer(node: expressions.Expr) -> expressions.Expr:
             if not isinstance(node, expressions.EQ):
@@ -79,8 +88,7 @@ class LTJRewriter(Rewriter):
             on=f"{table_name}.{join_where_key}={join_table_name}.{join_on_key}",
         )
 
-        parsed_first_record = sqlglot.parse_one(initial_record)
-        initial_where = parsed_first_record.args.get("where")
+        initial_where = parsed_initial_record.args.get("where")
 
         if initial_where is not None:
             transformed = transformed.where(initial_where.this, append=True)
@@ -285,8 +293,20 @@ class MSPRewriter(Rewriter):
 class Rewriters:
     rewriters = {"LJ": LTJRewriter(), "MPP": MPPRewriter(), "MSP": MSPRewriter()}
 
+    @staticmethod
+    def has_nested_select(query: str) -> bool:
+        parsed = sqlglot.parse_one(query)
+        nested_select_parents = (expressions.Subquery, expressions.Exists, expressions.CTE)
+        return any(
+            isinstance(node, expressions.Select) and isinstance(node.parent, nested_select_parents)
+            for node in parsed.walk()
+        )
+
     def rewrite(self, events: list[PatternEvent]) -> list[str | None]:
         def check_and_rewrite(event: PatternEvent) -> str | None:
+            if any(self.has_nested_select(record.sql) for record in event.records):
+                return None
+
             if event.type in self.rewriters:
                 return self.rewriters[event.type].rewrite_pattern(event)
             else:
