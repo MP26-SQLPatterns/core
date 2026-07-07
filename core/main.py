@@ -19,7 +19,6 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
 )
 from core.inform.dashboard_informer import DashboardInformer
 from core.inform.query_benchmarker import QueryBenchmarker
-from core.inform.result_count_checker import ResultCountChecker
 from core.models import PatternEvent, PatternEndEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
@@ -37,7 +36,6 @@ def setup_logging(level: int = logging.DEBUG) -> None:
         format="%(asctime)s [%(levelname)s] %(filename)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-
 
 def main():
     setup_logging(logging.INFO)
@@ -69,7 +67,7 @@ def main():
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     all_events: list[PatternEvent] = []
 
-    for i, log_record in enumerate(tqdm.tqdm(log_stream, total=len(workload.entries))):
+    for log_record in tqdm.tqdm(log_stream, total=len(workload.entries)):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
@@ -91,21 +89,9 @@ def main():
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
     rewritten = rewriters.rewrite(all_events)
-    rewritten_map = {
-        id(event): rewritten_sql
-        for event, rewritten_sql in zip(all_events, rewritten)
-        if rewritten_sql is not None
-    }
-
     benchmarker = QueryBenchmarker(db_connection)
-    for event, rewritten_event in zip(all_events, rewritten):
-        event_sql_list = [r.sql for r in event.records]
-        event_result_counts = benchmarker.result_counts(event_sql_list)
-        if rewritten_event is not None:
-            rewritten_benchmark = benchmarker.benchmark([rewritten_event])
-            ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
-
-    informer.inform([], final=True, rewritten=rewritten_map)
+    benchmark_map = QueryBenchmarker.create_benchmark_map(all_events, rewritten, benchmarker)
+    informer.inform([], final=True, benchmarks=benchmark_map)
 
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
