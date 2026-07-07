@@ -9,6 +9,9 @@ logger = logging.getLogger("informer")
 
 
 class Informer(ABC):
+    def __init__(self, storage: PatternStorage):
+        self.storage = storage
+
     @abstractmethod
-    def inform(self, event: list[PatternEvent], pattern_storage: PatternStorage):
+    def inform(self, event: list[PatternEvent], final: bool = False):
         raise NotImplementedError

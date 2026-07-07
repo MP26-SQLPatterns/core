@@ -4,6 +4,7 @@ import json
 import math
 import re
 import difflib
+import sqlparse # usefull for formatting the corrected query nicely
 from pathlib import Path
 from abc import ABC, abstractmethod
 from collections import defaultdict, Counter
@@ -172,21 +173,31 @@ class DashboardInformer(Informer):
         self._opened = False
         self._events: list[PatternEndEvent] = []
         self._events_by_type: dict = defaultdict(list)
+        self._rewritten: dict[int, str] = {}
 
         # -----------------------------
         # Public API
         # -----------------------------
 
-    def inform(self, events: list[PatternEvent], final: bool = False):
+    def inform(
+        self,
+        events: list[PatternEvent],
+        final: bool = False,
+        rewritten: dict[int, str] | None = None,
+    ):
         new = [e for e in events if isinstance(e, PatternEndEvent)]
-        if not new:
+
+        if rewritten:
+            self._rewritten.update(rewritten)
+
+        if new:
+            self.storage.record_many(new)
+            self._events.extend(new)
+            for e in new:
+                self._events_by_type[e.type].append(e)
+
+        if not new and not rewritten and not final:
             return
-
-        self.storage.record_many(new)
-
-        self._events.extend(new)
-        for e in new:
-            self._events_by_type[e.type].append(e)
 
         self._write_dashboard()
 
@@ -233,7 +244,7 @@ class DashboardInformer(Informer):
             concrete_items = "".join(f"""
                 <details class="concrete-pattern">
                     <summary><b>Variant {idx + 1}:</b> {self._variant_description(event)}</summary>
-                    {self._format_concrete_query_sequence(event.records)}
+                    {self._format_concrete_query_sequence(event)}
                 </details>
                 """ for idx, event in enumerate(concrete_events))
             concrete_section = f"""
@@ -352,11 +363,28 @@ class DashboardInformer(Informer):
             lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql
         )
 
-    def _format_concrete_query_sequence(self, records: list) -> str:
+    def _escape_html(self, s: str) -> str:
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    @staticmethod
+    def _format_sql(sql: str) -> str:
+        return sqlparse.format(sql, reindent=True, keyword_case="upper")
+
+    def _format_concrete_query_sequence(self, event: PatternEndEvent) -> str:
         originals = "\n\n".join(
             f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}"
-            for i, record in enumerate(records)
+            for i, record in enumerate(event.records)
         )
+
+        rewritten_sql = self._rewritten.get(id(event))
+        if rewritten_sql:
+            pretty_sql = self._format_sql(rewritten_sql)
+            corrected_body = f"<b>-- Corrected Query --</b>\n{self._highlight_question_marks(self._escape_html(pretty_sql))}"
+            corrected_html = f"<pre class='query-corrected-content'>{corrected_body}</pre>"
+        else:
+            corrected_html = (
+                "<pre><span class='corrected-placeholder'>TODO: place the corrected query here</span></pre>"
+            )
 
         return f"""
             <div class="query-pair">
@@ -364,8 +392,7 @@ class DashboardInformer(Informer):
                     <pre>{originals}</pre>
                 </div>
                 <div class="query-col query-corrected">
-                    <b>-- corrected query --</b>
-                    <pre><span class="corrected-placeholder">TODO: place the corrected query here </span></pre>
+                    {corrected_html}
                 </div>
             </div>
             """
@@ -636,7 +663,7 @@ class DashboardInformer(Informer):
                 }}
                 .query-pair {{display: flex; gap: 12px; margin-bottom: 8px; }}
                 .query-col {{ flex: 1; min-width: 0; }}
-                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px; color: #888; }}
+                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px}}
                 .corrected-placeholder {{ font-style: italic; }}
                 .missing-note {{ color: #b35c00; font-size: 0.9em; }}
         </style>

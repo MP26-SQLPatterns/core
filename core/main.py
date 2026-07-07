@@ -26,7 +26,7 @@ from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "default"
+WORKLOAD = "tiny"
 INCLUDE_LOOKALIKES = False
 
 
@@ -67,6 +67,8 @@ def main():
 
     log_stream = get_log_stream(workload)
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
+    all_events: list[PatternEvent] = []
+
     for i, log_record in enumerate(tqdm.tqdm(log_stream, total=len(workload.entries))):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
@@ -75,29 +77,36 @@ def main():
             events_per_detector[detector].extend(detector_events)
         if current_events:
             informer.inform(current_events)
+            all_events.extend(current_events)
 
     current_events: list[PatternEvent] = []
     for detector in detector_orchestrator.detectors:
         events = detector.clean_up()
         current_events.extend(events)
         events_per_detector[detector].extend(events)
+    if current_events:
+        informer.inform(current_events)
+        all_events.extend(current_events)
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
-    all_events: list[PatternEvent] = []
-    for events in events_per_detector.values():
-        for event in events:
-            pattern_storage.record(event)
-        all_events.extend(events)
-    informer.inform(current_events, final=True)
+
     rewritten = rewriters.rewrite(all_events)
+    rewritten_map = {
+        id(event): rewritten_sql
+        for event, rewritten_sql in zip(all_events, rewritten)
+        if rewritten_sql is not None
+    }
+
     benchmarker = QueryBenchmarker(db_connection)
     for event, rewritten_event in zip(all_events, rewritten):
         event_sql_list = [r.sql for r in event.records]
         event_result_counts = benchmarker.result_counts(event_sql_list)
         if rewritten_event is not None:
             rewritten_benchmark = benchmarker.benchmark([rewritten_event])
-            accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
-            
+            ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
+
+    informer.inform([], final=True, rewritten=rewritten_map)
+
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
