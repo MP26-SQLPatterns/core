@@ -312,7 +312,6 @@ class Rewriters:
             if event.type in self.rewriters:
                 return self.rewriters[event.type].rewrite_pattern(event)
             else:
-                print(f"Rewriter: event type {event.type} not implemented")
                 return None
 
         return [check_and_rewrite(event) for event in events]

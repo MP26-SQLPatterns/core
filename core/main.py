@@ -94,21 +94,10 @@ def main():
     for event, rewritten_event in zip(all_events, rewritten):
         event_sql_list = [r.sql for r in event.records]
         event_result_counts = benchmarker.result_counts(event_sql_list)
-        print("Event", benchmarker.benchmark(event_sql_list))
-        print("Event (txn)", benchmarker.benchmark(event_sql_list, as_transaction=True))
-        if rewritten_event is None:
-            print("Event (rewritten) skipped")
-        else:
+        if rewritten_event is not None:
             rewritten_benchmark = benchmarker.benchmark([rewritten_event])
             accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
-            print("Event (rewritten)", rewritten_benchmark)
-            print("Event (rewritten result count accurate)", accuracy)
-            if accuracy is False:
-                print("Original queries (first 2):")
-                for query in event_sql_list[:2]:
-                    print(query)
-                print("Rewritten query:")
-                print(rewritten_event)
+            
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 
