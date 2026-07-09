@@ -48,8 +48,7 @@ def main():
     db_connection.execute("INSTALL tpch")
     db_connection.execute("LOAD tpch")
 
-    # Generate data at scale factor 1 (~1GB)
-    db_connection.execute("CALL dbgen(sf=0.01)")
+    db_connection.execute("CALL dbgen(sf=?)", [workload.manifest.config["data_sf"]])
 
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
