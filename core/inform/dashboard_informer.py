@@ -13,7 +13,6 @@ from core.inform.informer import Informer
 from core.pattern_storage.pattern_storage import (
     PatternStorage,
     StorageEntry,
-    mask_sql,
     _LITERAL_RE,
 )
 
@@ -207,6 +206,8 @@ class DashboardInformer(Informer):
         self._events: list[PatternEndEvent] = []
         self._events_by_type: dict = defaultdict(list)
         self._benchmarks: dict[int, dict] = {}
+        self._concrete_events_by_entry: dict[int, list] = defaultdict(list)
+        self._rendered_variant_cache: dict[int, str] = {}
 
         # -----------------------------
         # Public API
@@ -224,10 +225,11 @@ class DashboardInformer(Informer):
             self._benchmarks.update(benchmarks)
 
         if new:
-            self.storage.record_many(new)
-            self._events.extend(new)
             for e in new:
+                entry = self.storage.record(e)
+                self._events.append(e)
                 self._events_by_type[e.type].append(e)
+                self._concrete_events_by_entry[id(entry)].append(e)
 
         if not new and not benchmarks and not final:
             return
@@ -347,7 +349,7 @@ class DashboardInformer(Informer):
                 e,
                 idx + 1,
                 pattern_type,
-                self._find_concrete_events(e, events_for_type),
+                self._concrete_events_by_entry.get(id(e), []),
             )
             for idx, e in enumerate(sorted_entries)
         )
@@ -362,18 +364,6 @@ class DashboardInformer(Informer):
             </section>
         </details>
         """
-
-    def _matches_entry(self, entry: StorageEntry, event: PatternEvent) -> bool:
-        match_n = min(self.storage.match_n, len(entry.representative))
-        if match_n == 0:
-            return False
-        fps = [mask_sql(r.sql) for r in event.records[:match_n]]
-        return fps == entry.representative[:match_n]
-
-    def _find_concrete_events(self, entry: StorageEntry, events: list) -> list:
-        if not events:
-            return []
-        return [event for event in events if self._matches_entry(entry, event)]
 
     # -----------------------------
     # Query formatting
@@ -404,7 +394,18 @@ class DashboardInformer(Informer):
     def _format_sql(sql: str) -> str:
         return sqlparse.format(sql, reindent=True, keyword_case="upper")
 
-    def _format_concrete_query_sequence(self, event: PatternEndEvent) -> str:
+    def _format_concrete_query_sequence(self, event):
+        cache_key = id(event)
+        has_benchmark = id(event) in self._benchmarks
+        cached = self._rendered_variant_cache.get(cache_key)
+        if cached is not None and not has_benchmark:
+            return cached
+        html = self._format_concrete_query_sequence_uncached(event)
+        if not has_benchmark:
+            self._rendered_variant_cache[cache_key] = html
+        return html
+
+    def _format_concrete_query_sequence_uncached(self, event: PatternEndEvent) -> str:
         originals = "\n\n".join(
             f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}"
             for i, record in enumerate(event.records)
@@ -470,6 +471,7 @@ class DashboardInformer(Informer):
                 {badge}
             </div>
             """
+
     # -----------------------------
     # Charts
     # -----------------------------

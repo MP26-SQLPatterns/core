@@ -95,7 +95,6 @@ class Bucket:
         self.entries.append(record)
         self.last_updated = record.timestamp
         self.cached_clauses = {}
-
     @classmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         return None
@@ -128,9 +127,9 @@ class SimpleDetector(Detector):
     SEND_START_EVENT_THRESHOLD = None
 
     USE_BUCKET_INDICES = True
-    MAX_NUM_BUCKETS = 200
-    SINGLE_TIME = 1000
-    PARTNERED_TIME = 2000
+    MAX_NUM_BUCKETS = 20
+    SINGLE_TIME = 500
+    PARTNERED_TIME = 1000
     TIME_TO_DECAY = 100000
 
     # ------------------------------------------------------------------

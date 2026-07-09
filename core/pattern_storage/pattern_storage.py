@@ -22,15 +22,25 @@ _LITERAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_mask_cache: dict[int, str] = {}  # keyed by id(record) -- oder besser record.idx, falls vorhanden
 
 def mask_sql(sql: str) -> str:
     """Replace all literal values in a SQL string with '?' placeholders."""
     return _LITERAL_RE.sub("?", sql)
 
+def mask_sql_cached(record: "LogRecord") -> str:
+    key = record.idx 
+    cached = _mask_cache.get(key)
+    if cached is None:
+        cached = mask_sql(record.sql)
+        _mask_cache[key] = cached
+    return cached
 
 def fingerprints_of(records: list[LogRecord], n: int) -> list[str]:
     """Return masked SQL fingerprints for the first n records."""
-    return [mask_sql(r.sql) for r in records[:n]]
+    return [mask_sql_cached(r) for r in records[:n]]
+
+
 
 
 # ── StorageEntry ───────────────────────────────────────────────────────────────
