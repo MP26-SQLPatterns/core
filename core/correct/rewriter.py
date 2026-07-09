@@ -1,3 +1,5 @@
+from abc import abstractmethod
+
 import sqlglot
 import sqlglot.expressions as expressions
 
@@ -5,10 +7,10 @@ from core.detect.simple_detector import simple_detector
 from core.models import PatternEvent
 from schema.tpch import relationship_keys
 
-
 class Rewriter:
+    @abstractmethod
     def rewrite_pattern(self, event: PatternEvent) -> str:
-        raise NotImplementedError
+        pass
 
 
 class LTJRewriter(Rewriter):
