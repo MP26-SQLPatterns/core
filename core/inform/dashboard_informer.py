@@ -4,6 +4,7 @@ import json
 import math
 import re
 import difflib
+import sqlparse  # usefull for formatting the corrected query nicely
 from pathlib import Path
 from abc import ABC, abstractmethod
 from collections import defaultdict, Counter
@@ -25,13 +26,15 @@ logger = logging.getLogger("informer")
 
 
 class DashboardModel:
-    """
-    Read-only adapter over PatternStorage for dashboard rendering.
-    """
-
-    def __init__(self, storage: PatternStorage, events: list[PatternEndEvent]):
+    def __init__(
+        self,
+        storage: PatternStorage,
+        events: list[PatternEndEvent],
+        benchmarks: dict[int, dict] | None = None,
+    ):
         self.storage = storage
         self._events = events
+        self._benchmarks = benchmarks or {}
 
         self.events_by_type = defaultdict(list)
         for e in events:
@@ -75,6 +78,37 @@ class DashboardModel:
             "lengths": lengths,
             "durations": durations,
         }
+
+    def benchmark_stats(self) -> tuple[dict, dict]:
+        event_type_by_id = {
+            id(e): t.name for t, events in self.events_by_type.items() for e in events
+        }
+
+        speedups = defaultdict(list)
+        accuracy_counts = defaultdict(
+            lambda: {"accurate": 0, "inaccurate": 0, "unknown": 0}
+        )
+
+        for eid, info in self._benchmarks.items():
+            pattern_type = event_type_by_id.get(eid)
+            if pattern_type is None:
+                continue
+
+            original = info.get("original")
+            rewritten = info.get("rewritten")
+            if original and rewritten and rewritten["mean"] > 0:
+                speedups[pattern_type].append(original["mean"] / rewritten["mean"])
+
+            accurate = info.get("accurate")
+            if accurate is True:
+                accuracy_counts[pattern_type]["accurate"] += 1
+            elif accurate is False:
+                accuracy_counts[pattern_type]["inaccurate"] += 1
+            else:
+                accuracy_counts[pattern_type]["unknown"] += 1
+
+        avg_speedup = {t: sum(v) / len(v) for t, v in speedups.items() if v}
+        return avg_speedup, dict(accuracy_counts)
 
     # -----------------------------
     # Pattern Storage Entry access
@@ -172,21 +206,31 @@ class DashboardInformer(Informer):
         self._opened = False
         self._events: list[PatternEndEvent] = []
         self._events_by_type: dict = defaultdict(list)
+        self._benchmarks: dict[int, dict] = {}
 
         # -----------------------------
         # Public API
         # -----------------------------
 
-    def inform(self, events: list[PatternEvent], final: bool = False):
+    def inform(
+        self,
+        events: list[PatternEvent],
+        final: bool = False,
+        benchmarks: dict[int, dict] | None = None,
+    ):
         new = [e for e in events if isinstance(e, PatternEndEvent)]
-        if not new:
+
+        if benchmarks:
+            self._benchmarks.update(benchmarks)
+
+        if new:
+            self.storage.record_many(new)
+            self._events.extend(new)
+            for e in new:
+                self._events_by_type[e.type].append(e)
+
+        if not new and not benchmarks and not final:
             return
-
-        self.storage.record_many(new)
-
-        self._events.extend(new)
-        for e in new:
-            self._events_by_type[e.type].append(e)
 
         self._write_dashboard()
 
@@ -198,16 +242,17 @@ class DashboardInformer(Informer):
     # Build pipeline
     # -----------------------------
     def _write_dashboard(self):
-        model = DashboardModel(self.storage, self._events)
+        model = DashboardModel(self.storage, self._events, self._benchmarks)
         html = self._render(model)
         self.output_path.write_text(html, encoding="utf-8")
 
     def _render(self, model: DashboardModel) -> str:
         stats = model.stats()
         dists = model.distributions()
+        avg_speedup, accuracy_counts = model.benchmark_stats()
 
         return self._html_template(
-            charts=self._render_charts(stats, dists),
+            charts=self._render_charts(stats, dists, avg_speedup, accuracy_counts),
             sections=self._render_sections(model),
         )
 
@@ -233,7 +278,7 @@ class DashboardInformer(Informer):
             concrete_items = "".join(f"""
                 <details class="concrete-pattern">
                     <summary><b>Variant {idx + 1}:</b> {self._variant_description(event)}</summary>
-                    {self._format_concrete_query_sequence(event.records)}
+                    {self._format_concrete_query_sequence(event)}
                 </details>
                 """ for idx, event in enumerate(concrete_events))
             concrete_section = f"""
@@ -352,11 +397,40 @@ class DashboardInformer(Informer):
             lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql
         )
 
-    def _format_concrete_query_sequence(self, records: list) -> str:
+    def _escape_html(self, s: str) -> str:
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    @staticmethod
+    def _format_sql(sql: str) -> str:
+        return sqlparse.format(sql, reindent=True, keyword_case="upper")
+
+    def _format_concrete_query_sequence(self, event: PatternEndEvent) -> str:
         originals = "\n\n".join(
             f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}"
-            for i, record in enumerate(records)
+            for i, record in enumerate(event.records)
         )
+
+        info = self._benchmarks.get(id(event))
+        rewritten_sql = info.get("rewritten_sql") if info else None
+
+        if rewritten_sql:
+            pretty_sql = self._format_sql(rewritten_sql)
+            corrected_body = f"<b>-- Corrected Query --</b>\n{self._highlight_question_marks(self._escape_html(pretty_sql))}"
+            corrected_html = (
+                f"<pre class='query-corrected-content'>{corrected_body}</pre>"
+            )
+
+            benchmark_html = self._render_benchmark(info)
+            if benchmark_html:
+                corrected_html += benchmark_html
+            else:
+                corrected_html += (
+                    "<div class='benchmark-info benchmark-missing'>"
+                    "<span class='corrected-placeholder'>TODO: benchmark data not available</span>"
+                    "</div>"
+                )
+        else:
+            corrected_html = "<pre><span class='corrected-placeholder'>TODO: place the corrected query here</span></pre>"
 
         return f"""
             <div class="query-pair">
@@ -364,16 +438,44 @@ class DashboardInformer(Informer):
                     <pre>{originals}</pre>
                 </div>
                 <div class="query-col query-corrected">
-                    <b>-- corrected query --</b>
-                    <pre><span class="corrected-placeholder">TODO: place the corrected query here </span></pre>
+                    {corrected_html}
                 </div>
             </div>
             """
 
+    def _render_benchmark(self, info: dict) -> str:
+        original = info.get("original")
+        rewritten = info.get("rewritten")
+        if not original or not rewritten:
+            return ""
+
+        orig_ms = original["mean"] * 1000
+        new_ms = rewritten["mean"] * 1000
+        speedup = orig_ms / new_ms if new_ms > 0 else float("inf")
+
+        accurate = info.get("accurate")
+        badge = ""
+        if accurate is not None:
+            badge_class = "accurate" if accurate else "inaccurate"
+            badge_text = (
+                "accurate: result count matches"
+                if accurate
+                else "inaccurate: result count mismatch"
+            )
+            badge = f'<span class="benchmark-badge {badge_class}">{badge_text}</span>'
+
+        return f"""
+            <div class="benchmark-info">
+                <span><b>{speedup:.1f}x faster</b> ({orig_ms:.1f} ms &rarr; {new_ms:.1f} ms)</span>
+                {badge}
+            </div>
+            """
     # -----------------------------
     # Charts
     # -----------------------------
-    def _render_charts(self, stats: dict, dists: dict) -> str:
+    def _render_charts(
+        self, stats: dict, dists: dict, avg_speedup: dict, accuracy_counts: dict
+    ) -> str:
         length_bins = defaultdict(lambda: defaultdict(int))
         duration_bins = defaultdict(lambda: defaultdict(int))
 
@@ -390,6 +492,14 @@ class DashboardInformer(Informer):
         instance_labels = list(stats["instance_counts"].keys())
         instance_values = list(stats["instance_counts"].values())
         line_values = list(stats["line_counts"].values())
+
+        speedup_labels = list(avg_speedup.keys())
+        speedup_values = list(avg_speedup.values())
+
+        accuracy_labels = list(accuracy_counts.keys())
+        accurate_values = [accuracy_counts[t]["accurate"] for t in accuracy_labels]
+        inaccurate_values = [accuracy_counts[t]["inaccurate"] for t in accuracy_labels]
+        unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
         return f"""
         <div class="chart-grid">
@@ -422,6 +532,20 @@ class DashboardInformer(Informer):
             </div>
         </details>
 
+        <details open class="chart-wrapper">
+            <summary>Speedup</summary>
+            <div class="chart-card">
+                <canvas id="barSpeedup"></canvas>
+            </div>
+        </details>
+
+        <details open class="chart-wrapper">
+            <summary>Correction Accuracy</summary>
+            <div class="chart-card">
+                <canvas id="barAccuracy"></canvas>
+            </div>
+        </details>
+
         </div>
 
         <script>
@@ -434,6 +558,14 @@ class DashboardInformer(Informer):
 
         const LENGTH_LABELS = ["1-10","11-50","51-100","101-200","200+"];
         const DURATION_LABELS = {json.dumps(duration_labels)};
+
+        const speedupLabels = {json.dumps(speedup_labels)};
+        const speedupData = {json.dumps(speedup_values)};
+
+        const accuracyLabels = {json.dumps(accuracy_labels)};
+        const accurateData = {json.dumps(accurate_values)};
+        const inaccurateData = {json.dumps(inaccurate_values)};
+        const unknownData = {json.dumps(unknown_values)};
 
         // -------------------------
         // PIE: Instances
@@ -556,6 +688,54 @@ class DashboardInformer(Informer):
                 }}
             }}
         }});
+
+        // -------------------------
+        // BAR: Average Speedup
+        // -------------------------
+        new Chart(document.getElementById('barSpeedup'), {{
+            type: 'bar',
+            data: {{
+                labels: speedupLabels,
+                datasets: [{{ label: 'Avg Speedup (x)', data: speedupData }}]
+            }},
+            options: {{
+                maintainAspectRatio: false,
+                plugins: {{
+                    title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }}
+                }},
+                scales: {{
+                    y: {{
+                        title: {{ display: true, text: "Speedup (x)" }},
+                        beginAtZero: true
+                    }}
+                }}
+            }}
+        }});
+
+        // -------------------------
+        // BAR: Accuracy (stacked)
+        // -------------------------
+        new Chart(document.getElementById('barAccuracy'), {{
+            type: 'bar',
+            data: {{
+                labels: accuracyLabels,
+                datasets: [
+                    {{ label: 'Accurate', data: accurateData, backgroundColor: '#4caf50' }},
+                    {{ label: 'Inaccurate', data: inaccurateData, backgroundColor: '#e57373' }},
+                    {{ label: 'No rewrite / unknown', data: unknownData, backgroundColor: '#bdbdbd' }}
+                ]
+            }},
+            options: {{
+                maintainAspectRatio: false,
+                plugins: {{
+                    title: {{ display: true, text: "Rewrite Result-Count Accuracy by Pattern Type" }}
+                }},
+                scales: {{
+                    x: {{ stacked: true }},
+                    y: {{ stacked: true, beginAtZero: true, ticks: {{ stepSize: 1 }} }}
+                }}
+            }}
+        }});
         </script>
         """
 
@@ -582,7 +762,7 @@ class DashboardInformer(Informer):
                 }}
                 .chart-grid {{
                     display: grid;
-                    grid-template-columns: repeat(2, minmax(420px, 1fr));
+                    grid-template-columns: repeat(3, minmax(420px, 1fr));
                     gap: 16px;
                     align-items: stretch;
                 }}
@@ -636,9 +816,24 @@ class DashboardInformer(Informer):
                 }}
                 .query-pair {{display: flex; gap: 12px; margin-bottom: 8px; }}
                 .query-col {{ flex: 1; min-width: 0; }}
-                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px; color: #888; }}
+                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px}}
                 .corrected-placeholder {{ font-style: italic; }}
                 .missing-note {{ color: #b35c00; font-size: 0.9em; }}
+                .benchmark-info {{
+                    margin-top: 8px;
+                    font-size: 0.85em;
+                    color: #333;
+                }}
+                .benchmark-badge {{
+                    display: inline-block;
+                    margin-left: 8px;
+                    padding: 2px 6px;
+                    border-radius: 4px;
+                    font-weight: 600;
+                }}
+                .benchmark-badge.accurate {{ background: #c8f7c5; color: #1a5c1a; }}
+                .benchmark-badge.inaccurate {{ background: #f7c5c5; color: #7a1a1a; }}
+                .benchmark-missing {{ font-style: italic; color: #888; }}
         </style>
         </head>
         <body>

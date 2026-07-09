@@ -8,6 +8,7 @@ dependencies = [
     "duckdb>=1.5.4",
     "sqlglot>=30.11.0",
     "tqdm>=4.68.2",
+    "sqlparse>=0.5.5"
 ]
 
 [dependency-groups]
