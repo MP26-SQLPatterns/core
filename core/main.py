@@ -3,9 +3,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import duckdb
 import tqdm
 
 from core.check.claude_checker import ClaudeGroundTruthChecker
+from core.correct.rewriter import Rewriters
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
 from core.detect.simple_detector.loop_to_join.loop_to_join import LoopToJoinDetector
@@ -16,6 +18,8 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
     NotMergingSelectionPredicatesDetector,
 )
 from core.inform.dashboard_informer import DashboardInformer
+from core.inform.query_benchmarker import QueryBenchmarker
+from core.inform.result_count_checker import ResultCountChecker
 from core.models import PatternEvent, PatternEndEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
@@ -40,6 +44,12 @@ def main():
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 
+    db_connection = duckdb.connect()
+    db_connection.execute("INSTALL tpch")
+    db_connection.execute("LOAD tpch")
+
+    db_connection.execute("CALL dbgen(sf=?)", [workload.manifest.config["data_sf"]])
+
     detector_orchestrator = DetectorOrchestrator()
     detector_orchestrator.load_detector(LoopToJoinDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
@@ -49,6 +59,8 @@ def main():
         for detector in detector_orchestrator.detectors
         if detector.PATTERN_TYPE is not None
     }
+
+    rewriters = Rewriters()
 
     pattern_storage = PatternStorage(3)
     informer = DashboardInformer(storage=pattern_storage)
@@ -77,6 +89,15 @@ def main():
             pattern_storage.record(event)
         all_events.extend(events)
     informer.inform(current_events, final=True)
+    rewritten = rewriters.rewrite(all_events)
+    benchmarker = QueryBenchmarker(db_connection)
+    for event, rewritten_event in zip(all_events, rewritten):
+        event_sql_list = [r.sql for r in event.records]
+        event_result_counts = benchmarker.result_counts(event_sql_list)
+        if rewritten_event is not None:
+            rewritten_benchmark = benchmarker.benchmark([rewritten_event])
+            accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
+            
     pattern_storage.print_summary()
     checker.check(all_events, pattern_types=enabled_pattern_types)
 

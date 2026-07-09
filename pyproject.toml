@@ -5,6 +5,8 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "duckdb>=1.5.4",
+    "sqlglot>=30.11.0",
     "tqdm>=4.68.2",
 ]
 
@@ -14,6 +16,9 @@ dev = [
     "pre-commit",
     "ruff",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
 
 [tool.ruff]
 fix = true

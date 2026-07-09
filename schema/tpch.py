@@ -200,9 +200,25 @@ def get_table(name: str) -> Table:
 
 
 def foreign_keys():
-    fk_map = []
-    for t in SCHEMA.values():
-        for col in t.columns.values():
-            if col.foreign_key:
-                fk_map.append((t.name + "." + col.name, col.foreign_key))
-            return fk_map
+    return [
+        (t.name + "." + col.name, col.foreign_key)
+        for t in SCHEMA.values()
+        for col in t.columns.values()
+        if col.foreign_key
+    ]
+
+
+def relationship_keys(table_a: str, table_b: str) -> tuple[str, str] | None:
+    """Return (foreign_key, primary_key) column names for a relationship between two tables."""
+    tables = {table_a, table_b}
+
+    for table in (get_table(table_a), get_table(table_b)):
+        for column in table.columns.values():
+            if not column.foreign_key:
+                continue
+
+            referenced_table, referenced_column = column.foreign_key.split(".", maxsplit=1)
+            if {table.name, referenced_table} == tables:
+                return column.name, referenced_column
+
+    return None
