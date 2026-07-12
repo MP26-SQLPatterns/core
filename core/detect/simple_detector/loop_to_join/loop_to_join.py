@@ -5,6 +5,7 @@ from core.detect.simple_detector.simple_detector import SimpleDetector
 from core.models import LogRecord
 from core.models import PatternType
 from schema.tpch import RELATIONSHIPS
+from collections import deque
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
     (r.target, r.source) for r in RELATIONSHIPS
@@ -107,17 +108,16 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
             return False
 
-        base = self.entries[-1].sql.replace("\n", " ")
+        base = self.entries[-1]
 
-        for clause in ["SELECT"]:
-            if simple_detector.extract_clause_set(
-                sql, clause
-            ) != simple_detector.extract_clause_set(base, clause):
-                return False
+        if simple_detector.cached_extract_clause_set(
+            query, "SELECT"
+        ) != simple_detector.cached_extract_clause_set(base, "SELECT"):
+            return False
 
         # queries must have the same number of selection predicates in the WHERE clause
-        sel_current = simple_detector.extract_clause_set(sql, "WHERE")
-        sel_base = simple_detector.extract_clause_set(base, "WHERE")
+        sel_current = simple_detector.cached_extract_clause_set(query, "WHERE")
+        sel_base = simple_detector.cached_extract_clause_set(base, "WHERE")
         if len(sel_current) == len(sel_base):
             differences = sel_current.symmetric_difference(sel_base)
             # there must be exactly one predicate that is different, therefore there are two elements that are not in both
@@ -149,7 +149,7 @@ class LoopToJoinDetector(SimpleDetector):
 
     def __init__(self) -> None:
         super().__init__()
-        self._plus_one_buffer: list[LogRecord] = []
+        self._plus_one_buffer: deque[LogRecord] = deque()
 
     def handle_query(self, log_record):
         self._plus_one_buffer.append(log_record)
@@ -159,9 +159,8 @@ class LoopToJoinDetector(SimpleDetector):
             - self.SINGLE_TIME,
             0,
         )
-        self._plus_one_buffer = [
-            r for r in self._plus_one_buffer if r.timestamp >= cutoff
-        ]
+        while self._plus_one_buffer and self._plus_one_buffer[0].timestamp < cutoff:
+            self._plus_one_buffer.popleft()
         return super().handle_query(log_record)
 
     def on_threshold_reached(self, bucket: LoopToJoinBucket) -> None:
