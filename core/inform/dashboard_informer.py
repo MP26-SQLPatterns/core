@@ -602,8 +602,7 @@ class DashboardInformer(Informer):
         const unknownPct = {json.dumps(unknown_pct)};
 
         const PATTERN_PALETTE = [
-            '#36a2eb', '#ff6384', '#ff9f40', '#4bc0c0',
-            '#9966ff', '#ffcd56', '#c9cbcf'
+        '#b1063a','#e2681d', '#f9a61a'
         ];
 
         const PATTERN_COLORS = {{}};
@@ -717,32 +716,32 @@ class DashboardInformer(Informer):
             data: {{
                 labels: speedupLabels,
                 datasets: [{{
-                    label: 'Avg Speedup (x)',
                     data: speedupData,
                     backgroundColor: speedupLabels.map(l => PATTERN_COLORS[l])
                 }}]
             }},
             options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }},
-                    annotation: {{
-                        annotations: [{{
-                            type: 'line',
-                            scaleID: 'y',
-                            value: 1,
-                            borderColor: 'black',
-                            borderWidth: 2,
-                            borderDash: [6, 6],
-                            label: {{ enabled: true, content: 'Speedup = 1', position: 'end' }}
-                        }}],
-                        drawTime: 'afterDraw'
-                    }}
-                }},
-                scales: {{
-                    y: {{ title: {{ display: true, text: "Speedup (x)" }}, beginAtZero: true }}
+            maintainAspectRatio: false,
+            plugins: {{
+                legend: {{ display: false }},
+                title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }},
+                annotation: {{
+                    annotations: [{{
+                        type: 'line',
+                        scaleID: 'y',
+                        value: 1,
+                        borderColor: 'black',
+                        borderWidth: 2,
+                        borderDash: [6, 6],
+                        label: {{ enabled: true, content: 'Speedup = 1', position: 'end' }}
+                    }}],
+                    drawTime: 'afterDraw'
                 }}
+            }},
+            scales: {{
+                y: {{ title: {{ display: true, text: "Speedup (x)" }}, beginAtZero: true }}
             }}
+        }}
         }});
 
         // -------------------------
