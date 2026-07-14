@@ -25,7 +25,7 @@ from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "tiny"
+WORKLOAD = "default"
 INCLUDE_LOOKALIKES = False
 
 
@@ -67,7 +67,12 @@ def main():
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     all_events: list[PatternEvent] = []
 
-    for log_record in tqdm.tqdm(log_stream, total=len(workload.entries)):
+    for log_record in tqdm.tqdm(
+        log_stream,
+        total=len(workload.entries),
+        desc="Detecting",
+        unit="query",
+    ):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
@@ -88,9 +93,13 @@ def main():
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
-    rewritten = rewriters.rewrite(all_events)
+    rewritten = [
+        rewriters.rewrite_event(event)
+        for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")
+    ]
     benchmarker = QueryBenchmarker(db_connection)
-    benchmark_map = QueryBenchmarker.create_benchmark_map(all_events, rewritten, benchmarker)
+    benchmark_events = tqdm.tqdm(all_events, desc="Benchmarking", unit="event")
+    benchmark_map = QueryBenchmarker.create_benchmark_map(benchmark_events, rewritten, benchmarker)
     informer.inform([], final=True, benchmarks=benchmark_map)
 
     pattern_storage.print_summary()

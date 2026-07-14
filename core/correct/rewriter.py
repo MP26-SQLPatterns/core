@@ -304,14 +304,13 @@ class Rewriters:
             for node in parsed.walk()
         )
 
+    def rewrite_event(self, event: PatternEvent) -> str | None:
+        if any(self.has_nested_select(record.sql) for record in event.records):
+            return None
+
+        if event.type in self.rewriters:
+            return self.rewriters[event.type].rewrite_pattern(event)
+        return None
+
     def rewrite(self, events: list[PatternEvent]) -> list[str | None]:
-        def check_and_rewrite(event: PatternEvent) -> str | None:
-            if any(self.has_nested_select(record.sql) for record in event.records):
-                return None
-
-            if event.type in self.rewriters:
-                return self.rewriters[event.type].rewrite_pattern(event)
-            else:
-                return None
-
-        return [check_and_rewrite(event) for event in events]
+        return [self.rewrite_event(event) for event in events]
