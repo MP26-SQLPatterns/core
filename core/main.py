@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import tqdm
 
-from core.check.claude_checker import ClaudeGroundTruthChecker
+from core.check.checker import GroundTruthChecker
 from core.correct.rewriter import Rewriters
 from core.detect.detector import DetectorOrchestrator
 from core.detect.detector import PatternEventsPerDetector
@@ -25,7 +25,7 @@ from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "tiny"
+WORKLOAD = "lj_demo"
 INCLUDE_LOOKALIKES = False
 
 
@@ -49,7 +49,7 @@ def main():
     db_connection.execute("CALL dbgen(sf=?)", [workload.manifest.config["data_sf"]])
 
     detector_orchestrator = DetectorOrchestrator()
-    detector_orchestrator.load_detector(LoopToJoinDetector())
+    detector_orchestrator.load_detector(BullshitDetector())
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
@@ -86,7 +86,7 @@ def main():
         informer.inform(current_events)
         all_events.extend(current_events)
 
-    checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
+    checker = GroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
     rewritten = rewriters.rewrite(all_events)
     benchmarker = QueryBenchmarker(db_connection)
