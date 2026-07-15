@@ -503,6 +503,16 @@ class DashboardInformer(Informer):
         inaccurate_values = [accuracy_counts[t]["inaccurate"] for t in accuracy_labels]
         unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
+        def to_pct(values, totals):
+            return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals)]
+        
+        accuracy_totals = [
+            sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values)
+        ]
+        accurate_pct = to_pct(accurate_values, accuracy_totals)
+        inaccurate_pct = to_pct(inaccurate_values, accuracy_totals)
+        unknown_pct = to_pct(unknown_values, accuracy_totals)
+
         return f"""
         <div class="chart-grid">
 
@@ -568,6 +578,18 @@ class DashboardInformer(Informer):
         const accurateData = {json.dumps(accurate_values)};
         const inaccurateData = {json.dumps(inaccurate_values)};
         const unknownData = {json.dumps(unknown_values)};
+        const accuratePct = {json.dumps(accurate_pct)};
+        const inaccuratePct = {json.dumps(inaccurate_pct)};
+        const unknownPct = {json.dumps(unknown_pct)};
+
+        const PATTERN_PALETTE = [
+        '#b1063a','#e2681d', '#f9a61a'
+        ];
+
+        const PATTERN_COLORS = {{}};
+        instanceLabels.forEach((label, i) => {{
+            PATTERN_COLORS[label] = PATTERN_PALETTE[i % PATTERN_PALETTE.length];
+        }});
 
         // -------------------------
         // PIE: Instances
@@ -576,15 +598,15 @@ class DashboardInformer(Informer):
             type: 'pie',
             data: {{
                 labels: instanceLabels,
-                datasets: [{{ data: instanceData }}]
+                datasets: [{{
+                    data: instanceData,
+                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l])
+                }}]
             }},
             options: {{
                 maintainAspectRatio: false,
                 plugins: {{
-                    title: {{
-                        display: true,
-                        text: "Pattern Instances per Type"
-                    }}
+                    title: {{ display: true, text: "Pattern Instances per Type" }}
                 }}
             }}
         }});
@@ -596,15 +618,15 @@ class DashboardInformer(Informer):
             type: 'pie',
             data: {{
                 labels: instanceLabels,
-                datasets: [{{ data: lineData }}]
+                datasets: [{{
+                    data: lineData,
+                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l])
+                }}]
             }},
             options: {{
                 maintainAspectRatio: false,
                 plugins: {{
-                    title: {{
-                        display: true,
-                        text: "Lines Containing Antipatterns"
-                    }}
+                    title: {{ display: true, text: "Lines Containing Antipatterns" }}
                 }}
             }}
         }});
@@ -618,33 +640,21 @@ class DashboardInformer(Informer):
                 labels: LENGTH_LABELS,
                 datasets: Object.keys(lengthBins).map(type => ({{
                     label: type,
-                    data: LENGTH_LABELS.map(b => lengthBins[type][b] || 0)
+                    data: LENGTH_LABELS.map(b => lengthBins[type][b] || 0),
+                    backgroundColor: PATTERN_COLORS[type]
                 }}))
             }},
             options: {{
                 maintainAspectRatio: false,
                 plugins: {{
-                    title: {{
-                        display: true,
-                        text: "Pattern Length Distribution"
-                    }}
+                    title: {{ display: true, text: "Pattern Length Distribution" }}
                 }},
                 scales: {{
-                    x: {{
-                        title: {{
-                            display: true,
-                            text: "Pattern Length (records)"
-                        }}
-                    }},
+                    x: {{ title: {{ display: true, text: "Pattern Length (records)" }} }},
                     y: {{
-                        title: {{
-                            display: true,
-                            text: "Count"
-                        }},
+                        title: {{ display: true, text: "Count" }},
                         beginAtZero: true,
-                        ticks: {{
-                            stepSize: 1
-                        }}
+                        ticks: {{ stepSize: 1 }}
                     }}
                 }}
             }}
@@ -659,33 +669,21 @@ class DashboardInformer(Informer):
                 labels: DURATION_LABELS,
                 datasets: Object.keys(durationBins).map(type => ({{
                     label: type,
-                    data: DURATION_LABELS.map(b => durationBins[type][b] || 0)
+                    data: DURATION_LABELS.map(b => durationBins[type][b] || 0),
+                    backgroundColor: PATTERN_COLORS[type]
                 }}))
             }},
             options: {{
                 maintainAspectRatio: false,
                 plugins: {{
-                    title: {{
-                        display: true,
-                        text: "Duration Distribution (Exponential Buckets)"
-                    }}
+                    title: {{ display: true, text: "Duration Distribution (Exponential Buckets)" }}
                 }},
                 scales: {{
-                    x: {{
-                        title: {{
-                            display: true,
-                            text: "Duration (log-scale buckets)"
-                        }},
-                    }},
+                    x: {{ title: {{ display: true, text: "Duration (log-scale buckets)" }} }},
                     y: {{
-                        title: {{
-                            display: true,
-                            text: "Count"
-                        }},
+                        title: {{ display: true, text: "Count" }},
                         beginAtZero: true,
-                        ticks: {{
-                            stepSize: 1
-                        }}
+                        ticks: {{ stepSize: 1 }}
                     }}
                 }}
             }}
@@ -698,43 +696,67 @@ class DashboardInformer(Informer):
             type: 'bar',
             data: {{
                 labels: speedupLabels,
-                datasets: [{{ label: 'Avg Speedup (x)', data: speedupData }}]
+                datasets: [{{
+                    data: speedupData,
+                    backgroundColor: speedupLabels.map(l => PATTERN_COLORS[l])
+                }}]
             }},
             options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }}
-                }},
-                scales: {{
-                    y: {{
-                        title: {{ display: true, text: "Speedup (x)" }},
-                        beginAtZero: true
-                    }}
+            maintainAspectRatio: false,
+            plugins: {{
+                legend: {{ display: false }},
+                title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }},
+                annotation: {{
+                    annotations: [{{
+                        type: 'line',
+                        scaleID: 'y',
+                        value: 1,
+                        borderColor: 'black',
+                        borderWidth: 2,
+                        borderDash: [6, 6],
+                        label: {{ enabled: true, content: 'Speedup = 1', position: 'end' }}
+                    }}],
+                    drawTime: 'afterDraw'
                 }}
+            }},
+            scales: {{
+                y: {{ title: {{ display: true, text: "Speedup (x)" }}, beginAtZero: true }}
             }}
+        }}
         }});
 
         // -------------------------
-        // BAR: Accuracy (stacked)
+        // BAR: Accuracy (stacked, normalized)
         // -------------------------
         new Chart(document.getElementById('barAccuracy'), {{
             type: 'bar',
             data: {{
                 labels: accuracyLabels,
                 datasets: [
-                    {{ label: 'Accurate', data: accurateData, backgroundColor: '#4caf50' }},
-                    {{ label: 'Inaccurate', data: inaccurateData, backgroundColor: '#e57373' }},
-                    {{ label: 'No rewrite / unknown', data: unknownData, backgroundColor: '#bdbdbd' }}
+                    {{ label: 'Accurate', data: accuratePct, backgroundColor: '#4caf50' }},
+                    {{ label: 'Inaccurate', data: inaccuratePct, backgroundColor: '#e57373' }},
+                    {{ label: 'No rewrite / unknown', data: unknownPct, backgroundColor: '#bdbdbd' }}
                 ]
             }},
             options: {{
                 maintainAspectRatio: false,
                 plugins: {{
-                    title: {{ display: true, text: "Rewrite Result-Count Accuracy by Pattern Type" }}
+                    title: {{ display: true, text: "Rewrite Result-Count Accuracy by Pattern Type (%)" }},
+                    tooltip: {{
+                        callbacks: {{
+                            label: function(ctx) {{
+                                const idx = ctx.dataIndex;
+                                const raw = ctx.dataset.label === 'Accurate' ? accurateData[idx]
+                                        : ctx.dataset.label === 'Inaccurate' ? inaccurateData[idx]
+                                        : unknownData[idx];
+                                return `${{ctx.dataset.label}}: ${{ctx.parsed.y}}% (n=${{raw}})`;
+                            }}
+                        }}
+                    }}
                 }},
                 scales: {{
                     x: {{ stacked: true }},
-                    y: {{ stacked: true, beginAtZero: true, ticks: {{ stepSize: 1 }} }}
+                    y: {{ stacked: true, beginAtZero: true, max: 100, title: {{ display: true, text: "% of Patterns" }} }}
                 }}
             }}
         }});
@@ -750,6 +772,7 @@ class DashboardInformer(Informer):
         <head>
             <title>Antipattern Dashboard</title>
             <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3"></script>
             <style>
                 body {{
                     font-family: Arial;
