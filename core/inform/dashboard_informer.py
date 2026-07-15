@@ -503,34 +503,15 @@ class DashboardInformer(Informer):
         inaccurate_values = [accuracy_counts[t]["inaccurate"] for t in accuracy_labels]
         unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
+        def to_pct(values, totals):
+            return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals)]
+        
         accuracy_totals = [
-            accurate_values[i] + inaccurate_values[i] + unknown_values[i]
-            for i in range(len(accuracy_labels))
+            sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values)
         ]
-        accurate_pct = [
-            (
-                round(accurate_values[i] / accuracy_totals[i] * 100, 1)
-                if accuracy_totals[i]
-                else 0
-            )
-            for i in range(len(accuracy_labels))
-        ]
-        inaccurate_pct = [
-            (
-                round(inaccurate_values[i] / accuracy_totals[i] * 100, 1)
-                if accuracy_totals[i]
-                else 0
-            )
-            for i in range(len(accuracy_labels))
-        ]
-        unknown_pct = [
-            (
-                round(unknown_values[i] / accuracy_totals[i] * 100, 1)
-                if accuracy_totals[i]
-                else 0
-            )
-            for i in range(len(accuracy_labels))
-        ]
+        accurate_pct = to_pct(accurate_values, accuracy_totals)
+        inaccurate_pct = to_pct(inaccurate_values, accuracy_totals)
+        unknown_pct = to_pct(unknown_values, accuracy_totals)
 
         return f"""
         <div class="chart-grid">
