@@ -1,6 +1,8 @@
+import json
 import logging
 import statistics as stats
 import time
+from pathlib import Path
 
 from duckdb import DuckDBPyConnection
 from duckdb import Error as DuckDBError
@@ -117,3 +119,28 @@ class QueryBenchmarker:
                     )
             benchmark_map[id(event)] = entry
         return benchmark_map
+
+    @staticmethod
+    def write_underperforming_cases(all_events, benchmark_map: dict[int, dict], output_path: Path) -> None:
+        cases = []
+        for event in all_events:
+            benchmark = benchmark_map.get(id(event), {})
+            original = benchmark.get("original")
+            rewritten = benchmark.get("rewritten")
+            if original is None or rewritten is None or rewritten["mean"] <= original["mean"]:
+                continue
+
+            cases.append(
+                {
+                    "event_id": event.id,
+                    "pattern_type": event.type.value,
+                    "uncorrected_queries": [record.sql for record in event.records],
+                    "corrected_query": benchmark["rewritten_sql"],
+                    "uncorrected_benchmark": original,
+                    "corrected_benchmark": rewritten,
+                }
+            )
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(cases, indent=2), encoding="utf-8")
+        logger.info("Wrote %d underperforming corrected queries to %s", len(cases), output_path)

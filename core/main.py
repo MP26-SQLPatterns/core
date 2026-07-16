@@ -43,6 +43,7 @@ def main():
     workload = load_workload(workload_path)
 
     db_connection = duckdb.connect()
+    db_connection.execute("SET threads = 1")
     db_connection.execute("INSTALL tpch")
     db_connection.execute("LOAD tpch")
 
@@ -100,6 +101,11 @@ def main():
     benchmarker = QueryBenchmarker(db_connection)
     benchmark_events = tqdm.tqdm(all_events, desc="Benchmarking", unit="event")
     benchmark_map = QueryBenchmarker.create_benchmark_map(benchmark_events, rewritten, benchmarker)
+    QueryBenchmarker.write_underperforming_cases(
+        all_events,
+        benchmark_map,
+        Path(__file__).parent.parent / "reports" / "underperforming_corrected_queries.json",
+    )
     informer.inform([], final=True, benchmarks=benchmark_map)
 
     pattern_storage.print_summary()
