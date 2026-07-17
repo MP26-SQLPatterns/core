@@ -254,9 +254,42 @@ class DashboardInformer(Informer):
         avg_speedup, accuracy_counts = model.benchmark_stats()
 
         return self._html_template(
+            summary=self._render_summary_tiles(stats, avg_speedup, accuracy_counts),
             charts=self._render_charts(stats, dists, avg_speedup, accuracy_counts),
             sections=self._render_sections(model),
         )
+
+    def _render_summary_tiles(
+        self, stats: dict, avg_speedup: dict, accuracy_counts: dict
+    ) -> str:
+        total_instances = sum(stats["instance_counts"].values())
+        total_queries = sum(stats["line_counts"].values())
+
+        speedup_txt = "&ndash;"
+        if avg_speedup:
+            overall = sum(avg_speedup.values()) / len(avg_speedup)
+            speedup_txt = f"{overall:.1f}&times;"
+
+        accurate = sum(c["accurate"] for c in accuracy_counts.values())
+        checked = accurate + sum(c["inaccurate"] for c in accuracy_counts.values())
+        accuracy_txt = f"{accurate / checked * 100:.0f}%" if checked else "&ndash;"
+
+        tiles = [
+            ("Pattern instances", str(total_instances)),
+            ("Queries in patterns", str(total_queries)),
+            ("Avg. rewrite speedup", speedup_txt),
+            ("Accurate rewrites", accuracy_txt),
+        ]
+        tile_html = "".join(
+            f"""
+            <div class="stat">
+                <div class="stat-label">{label}</div>
+                <div class="stat-value">{value}</div>
+            </div>
+            """
+            for label, value in tiles
+        )
+        return f'<div class="stat-strip">{tile_html}</div>'
 
     # -----------------------------
     # Sections
@@ -517,42 +550,42 @@ class DashboardInformer(Informer):
         <div class="chart-grid">
 
         <details open class="chart-wrapper">
-            <summary>Pattern Instances</summary>
+            <summary>Pattern instances per type</summary>
             <div class="chart-card">
                 <canvas id="pieInstances"></canvas>
             </div>
         </details>
 
         <details open class="chart-wrapper">
-            <summary>Lines Containing Antipatterns</summary>
+            <summary>Lines containing antipatterns</summary>
             <div class="chart-card">
                 <canvas id="pieLines"></canvas>
             </div>
         </details>
 
         <details open class="chart-wrapper">
-            <summary>Pattern Length Distribution</summary>
+            <summary>Pattern length distribution</summary>
             <div class="chart-card">
                 <canvas id="barLengths"></canvas>
             </div>
         </details>
 
         <details open class="chart-wrapper">
-            <summary>Duration Distribution</summary>
+            <summary>Duration distribution</summary>
             <div class="chart-card">
                 <canvas id="barDurations"></canvas>
             </div>
         </details>
 
         <details open class="chart-wrapper">
-            <summary>Speedup</summary>
+            <summary>Average rewrite speedup</summary>
             <div class="chart-card">
                 <canvas id="barSpeedup"></canvas>
             </div>
         </details>
 
         <details open class="chart-wrapper">
-            <summary>Correction Accuracy</summary>
+            <summary>Rewrite accuracy</summary>
             <div class="chart-card">
                 <canvas id="barAccuracy"></canvas>
             </div>
@@ -592,6 +625,27 @@ class DashboardInformer(Informer):
         }});
 
         // -------------------------
+        // Shared chart styling
+        // -------------------------
+        const SURFACE = '#ffffff';
+        const INK_MUTED = '#8a857f';
+        Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+        Chart.defaults.font.size = 12;
+        Chart.defaults.color = '#5c5854';
+        Chart.defaults.maintainAspectRatio = false;
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+        Chart.defaults.plugins.legend.labels.boxWidth = 8;
+        Chart.defaults.plugins.legend.labels.boxHeight = 8;
+        Chart.defaults.plugins.legend.labels.padding = 14;
+        Chart.defaults.plugins.tooltip.backgroundColor = '#26231f';
+        Chart.defaults.plugins.tooltip.padding = 10;
+        Chart.defaults.plugins.tooltip.cornerRadius = 6;
+
+        const GRID_Y = {{ color: '#eceae6' }};
+        const NO_GRID = {{ display: false }};
+        const axisTitle = text => ({{ display: true, text, color: INK_MUTED }});
+
+        // -------------------------
         // PIE: Instances
         // -------------------------
         new Chart(document.getElementById('pieInstances'), {{
@@ -600,14 +654,10 @@ class DashboardInformer(Informer):
                 labels: instanceLabels,
                 datasets: [{{
                     data: instanceData,
-                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l])
+                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l]),
+                    borderColor: SURFACE,
+                    borderWidth: 2
                 }}]
-            }},
-            options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Pattern Instances per Type" }}
-                }}
             }}
         }});
 
@@ -620,14 +670,10 @@ class DashboardInformer(Informer):
                 labels: instanceLabels,
                 datasets: [{{
                     data: lineData,
-                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l])
+                    backgroundColor: instanceLabels.map(l => PATTERN_COLORS[l]),
+                    borderColor: SURFACE,
+                    borderWidth: 2
                 }}]
-            }},
-            options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Lines Containing Antipatterns" }}
-                }}
             }}
         }});
 
@@ -641,18 +687,17 @@ class DashboardInformer(Informer):
                 datasets: Object.keys(lengthBins).map(type => ({{
                     label: type,
                     data: LENGTH_LABELS.map(b => lengthBins[type][b] || 0),
-                    backgroundColor: PATTERN_COLORS[type]
+                    backgroundColor: PATTERN_COLORS[type],
+                    borderRadius: 3,
+                    maxBarThickness: 32
                 }}))
             }},
             options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Pattern Length Distribution" }}
-                }},
                 scales: {{
-                    x: {{ title: {{ display: true, text: "Pattern Length (records)" }} }},
+                    x: {{ grid: NO_GRID, title: axisTitle("Pattern length (records)") }},
                     y: {{
-                        title: {{ display: true, text: "Count" }},
+                        grid: GRID_Y,
+                        title: axisTitle("Count"),
                         beginAtZero: true,
                         ticks: {{ stepSize: 1 }}
                     }}
@@ -670,18 +715,17 @@ class DashboardInformer(Informer):
                 datasets: Object.keys(durationBins).map(type => ({{
                     label: type,
                     data: DURATION_LABELS.map(b => durationBins[type][b] || 0),
-                    backgroundColor: PATTERN_COLORS[type]
+                    backgroundColor: PATTERN_COLORS[type],
+                    borderRadius: 3,
+                    maxBarThickness: 32
                 }}))
             }},
             options: {{
-                maintainAspectRatio: false,
-                plugins: {{
-                    title: {{ display: true, text: "Duration Distribution (Exponential Buckets)" }}
-                }},
                 scales: {{
-                    x: {{ title: {{ display: true, text: "Duration (log-scale buckets)" }} }},
+                    x: {{ grid: NO_GRID, title: axisTitle("Duration (log-scale buckets)") }},
                     y: {{
-                        title: {{ display: true, text: "Count" }},
+                        grid: GRID_Y,
+                        title: axisTitle("Count"),
                         beginAtZero: true,
                         ticks: {{ stepSize: 1 }}
                     }}
@@ -698,31 +742,32 @@ class DashboardInformer(Informer):
                 labels: speedupLabels,
                 datasets: [{{
                     data: speedupData,
-                    backgroundColor: speedupLabels.map(l => PATTERN_COLORS[l])
+                    backgroundColor: speedupLabels.map(l => PATTERN_COLORS[l]),
+                    borderRadius: 3,
+                    maxBarThickness: 48
                 }}]
             }},
             options: {{
-            maintainAspectRatio: false,
-            plugins: {{
-                legend: {{ display: false }},
-                title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }},
-                annotation: {{
-                    annotations: [{{
-                        type: 'line',
-                        scaleID: 'y',
-                        value: 1,
-                        borderColor: 'black',
-                        borderWidth: 2,
-                        borderDash: [6, 6],
-                        label: {{ enabled: true, content: 'Speedup = 1', position: 'end' }}
-                    }}],
-                    drawTime: 'afterDraw'
+                plugins: {{
+                    legend: {{ display: false }},
+                    annotation: {{
+                        annotations: [{{
+                            type: 'line',
+                            scaleID: 'y',
+                            value: 1,
+                            borderColor: '#1f1d1b',
+                            borderWidth: 2,
+                            borderDash: [6, 6],
+                            label: {{ enabled: true, content: 'Speedup = 1', position: 'end' }}
+                        }}],
+                        drawTime: 'afterDraw'
+                    }}
+                }},
+                scales: {{
+                    x: {{ grid: NO_GRID }},
+                    y: {{ grid: GRID_Y, title: axisTitle("Speedup (x)"), beginAtZero: true }}
                 }}
-            }},
-            scales: {{
-                y: {{ title: {{ display: true, text: "Speedup (x)" }}, beginAtZero: true }}
             }}
-        }}
         }});
 
         // -------------------------
@@ -733,15 +778,13 @@ class DashboardInformer(Informer):
             data: {{
                 labels: accuracyLabels,
                 datasets: [
-                    {{ label: 'Accurate', data: accuratePct, backgroundColor: '#4caf50' }},
-                    {{ label: 'Inaccurate', data: inaccuratePct, backgroundColor: '#e57373' }},
-                    {{ label: 'No rewrite / unknown', data: unknownPct, backgroundColor: '#bdbdbd' }}
-                ]
+                    {{ label: 'Accurate', data: accuratePct, backgroundColor: '#3f8f4a' }},
+                    {{ label: 'Inaccurate', data: inaccuratePct, backgroundColor: '#c65a52' }},
+                    {{ label: 'No rewrite / unknown', data: unknownPct, backgroundColor: '#c9c5bf' }}
+                ].map(d => ({{ ...d, borderColor: SURFACE, borderWidth: 1 }}))
             }},
             options: {{
-                maintainAspectRatio: false,
                 plugins: {{
-                    title: {{ display: true, text: "Rewrite Result-Count Accuracy by Pattern Type (%)" }},
                     tooltip: {{
                         callbacks: {{
                             label: function(ctx) {{
@@ -755,8 +798,8 @@ class DashboardInformer(Informer):
                     }}
                 }},
                 scales: {{
-                    x: {{ stacked: true }},
-                    y: {{ stacked: true, beginAtZero: true, max: 100, title: {{ display: true, text: "% of Patterns" }} }}
+                    x: {{ stacked: true, grid: NO_GRID }},
+                    y: {{ stacked: true, grid: GRID_Y, beginAtZero: true, max: 100, title: axisTitle("% of patterns") }}
                 }}
             }}
         }});
@@ -766,105 +809,256 @@ class DashboardInformer(Informer):
     # -----------------------------
     # HTML Shell
     # -----------------------------
-    def _html_template(self, charts: str, sections: str) -> str:
+    def _html_template(self, summary: str, charts: str, sections: str) -> str:
         return f"""
-        <html>
+        <!DOCTYPE html>
+        <html lang="en">
         <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>Antipattern Dashboard</title>
             <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
             <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3"></script>
             <style>
+                :root {{
+                    --bg: #f4f3f1;
+                    --surface: #ffffff;
+                    --surface-2: #f7f6f4;
+                    --border: #e4e2de;
+                    --ink: #1f1d1b;
+                    --ink-2: #5c5854;
+                    --ink-3: #8a857f;
+                    --accent: #b1063a;
+                    --radius: 10px;
+                    --shadow: 0 1px 2px rgba(30, 25, 20, 0.05);
+                }}
+                * {{ box-sizing: border-box; }}
                 body {{
-                    font-family: Arial;
-                    background: #f5f5f5;
-                    margin: 20px;
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                        Roboto, "Helvetica Neue", Arial, sans-serif;
+                    background: var(--bg);
+                    color: var(--ink);
+                    margin: 0;
+                    padding: 28px 32px 56px;
+                    font-size: 15px;
+                    line-height: 1.55;
+                    -webkit-font-smoothing: antialiased;
                 }}
-                .card {{
-                    background: white;
-                    padding: 12px;
-                    margin-bottom: 12px;
-                    border-radius: 8px;
+                h1 {{
+                    font-size: 26px;
+                    font-weight: 700;
+                    letter-spacing: -0.01em;
+                    margin: 0 0 20px;
                 }}
-                .chart-grid {{
-                    display: grid;
-                    grid-template-columns: repeat(3, minmax(420px, 1fr));
-                    gap: 16px;
-                    align-items: stretch;
+                h1::after {{
+                    content: '';
+                    display: block;
+                    width: 48px;
+                    height: 3px;
+                    background: var(--accent);
+                    border-radius: 2px;
+                    margin-top: 10px;
+                }}
+                h2 {{
+                    font-size: 19px;
+                    font-weight: 650;
+                    margin: 40px 0 14px;
+                }}
+                h3 {{
+                    font-size: 15px;
+                    font-weight: 650;
+                    margin: 0 0 6px;
                 }}
 
+                /* Collapsible sections: shared marker */
+                summary {{
+                    list-style: none;
+                    cursor: pointer;
+                    user-select: none;
+                }}
+                summary::-webkit-details-marker {{ display: none; }}
+                summary::before {{
+                    content: '';
+                    display: inline-block;
+                    width: 6px;
+                    height: 6px;
+                    border-right: 1.5px solid var(--ink-3);
+                    border-bottom: 1.5px solid var(--ink-3);
+                    transform: rotate(-45deg);
+                    transition: transform 0.15s ease;
+                    margin-right: 10px;
+                    vertical-align: 2px;
+                }}
+                details[open] > summary::before {{ transform: rotate(45deg); }}
+                summary:focus-visible {{
+                    outline: 2px solid var(--accent);
+                    outline-offset: 2px;
+                }}
+
+                /* Summary stat strip */
+                .stat-strip {{
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                    gap: 14px;
+                    margin-bottom: 14px;
+                }}
+                .stat {{
+                    background: var(--surface);
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius);
+                    box-shadow: var(--shadow);
+                    padding: 14px 16px 12px;
+                }}
+                .stat-label {{
+                    font-size: 11px;
+                    font-weight: 600;
+                    text-transform: uppercase;
+                    letter-spacing: 0.07em;
+                    color: var(--ink-3);
+                }}
+                .stat-value {{
+                    font-size: 26px;
+                    font-weight: 700;
+                    letter-spacing: -0.01em;
+                    font-variant-numeric: tabular-nums;
+                    margin-top: 2px;
+                }}
+
+                /* Chart grid */
+                .chart-grid {{
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+                    gap: 14px;
+                    align-items: start;
+                }}
+                .chart-wrapper {{
+                    background: var(--surface);
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius);
+                    box-shadow: var(--shadow);
+                    overflow: hidden;
+                }}
+                .chart-wrapper > summary {{
+                    padding: 12px 16px;
+                    font-size: 12px;
+                    font-weight: 600;
+                    text-transform: uppercase;
+                    letter-spacing: 0.06em;
+                    color: var(--ink-2);
+                }}
+                .chart-wrapper[open] > summary {{
+                    border-bottom: 1px solid var(--border);
+                }}
                 .chart-card {{
-                    height: 320px;
-                    min-width: 420px;
+                    height: 300px;
+                    padding: 14px 16px 16px;
                 }}
                 canvas {{
                     width: 100% !important;
                     height: 100% !important;
                 }}
-                pre {{
-                    background: #eee;
-                    padding: 10px;
 
+                /* Detailed occurrences */
+                .pattern-section {{
+                    margin-bottom: 14px;
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius);
+                    background: var(--surface);
+                    box-shadow: var(--shadow);
+                    overflow: hidden;
+                }}
+                .pattern-summary {{
+                    font-weight: 600;
+                    padding: 12px 16px;
+                }}
+                .pattern-summary:hover {{ background: var(--surface-2); }}
+                .pattern-section[open] .pattern-summary {{
+                    border-bottom: 1px solid var(--border);
+                }}
+                .pattern-content {{ padding: 16px; }}
+                .pattern-description {{
+                    margin-top: 0;
+                    margin-bottom: 12px;
+                    color: var(--ink-2);
+                }}
+                .card {{
+                    background: var(--surface);
+                    border: 1px solid var(--border);
+                    border-radius: 8px;
+                    padding: 14px 16px;
+                    margin-bottom: 12px;
+                }}
+                .card > p {{ margin: 0 0 8px; }}
+                .concrete-patterns > summary,
+                .concrete-pattern > summary {{ padding: 4px 0; }}
+                .concrete-pattern {{ margin: 8px 0 8px 16px; }}
+
+                /* SQL blocks */
+                pre {{
+                    background: var(--surface-2);
+                    border: 1px solid var(--border);
+                    border-radius: 6px;
+                    padding: 12px 14px;
+                    margin: 8px 0;
+                    font-family: ui-monospace, "SF Mono", "Cascadia Code",
+                        Menlo, Consolas, monospace;
+                    font-size: 12.5px;
+                    line-height: 1.6;
                     white-space: pre-wrap;      /* allows line wrapping */
                     word-break: break-word;     /* breaks long tokens safely */
                     overflow-wrap: anywhere;     /* modern fallback */
                 }}
-                .pattern-section {{
-                    margin-bottom: 16px;
-                    border: 1px solid #ddd;
-                    border-radius: 8px;
-                    background: white;
-                }}
-                .pattern-summary {{
-                    cursor: pointer;
-                    font-weight: 600;
-                    padding: 10px 12px;
-                    background: #f5f5f5;
-                    border-radius: 8px;
-                    user-select: none;
-                }}
-                .pattern-section[open] .pattern-summary {{
-                    border-bottom: 1px solid #ddd;
-                }}
-                .pattern-content {{
-                    padding: 12px;
-                }}
-                .pattern-description {{
-                    margin-top: 0;
-                    margin-bottom: 12px;
-                    color: #444;
-                }}
                 span.question-mark {{
-                    background: #ffea75;
-                    color: #000;
-                    padding: 0 2px;
+                    background: #fbe9a8;
+                    color: var(--ink);
+                    padding: 0 3px;
                     border-radius: 3px;
                 }}
-                .query-pair {{display: flex; gap: 12px; margin-bottom: 8px; }}
+                .query-pair {{ display: flex; gap: 16px; margin-bottom: 8px; }}
                 .query-col {{ flex: 1; min-width: 0; }}
-                .query-corrected {{ border-left: 2px dashed #ccc; padding-left: 12px}}
-                .corrected-placeholder {{ font-style: italic; }}
+                .query-corrected {{
+                    border-left: 2px dashed var(--border);
+                    padding-left: 16px;
+                }}
+                .corrected-placeholder {{ font-style: italic; color: var(--ink-3); }}
                 .missing-note {{ color: #b35c00; font-size: 0.9em; }}
+
+                /* Benchmark results */
                 .benchmark-info {{
                     margin-top: 8px;
                     font-size: 0.85em;
-                    color: #333;
+                    color: var(--ink-2);
                 }}
                 .benchmark-badge {{
                     display: inline-block;
                     margin-left: 8px;
-                    padding: 2px 6px;
-                    border-radius: 4px;
+                    padding: 2px 10px;
+                    border-radius: 999px;
+                    font-size: 12px;
                     font-weight: 600;
                 }}
-                .benchmark-badge.accurate {{ background: #c8f7c5; color: #1a5c1a; }}
-                .benchmark-badge.inaccurate {{ background: #f7c5c5; color: #7a1a1a; }}
-                .benchmark-missing {{ font-style: italic; color: #888; }}
+                .benchmark-badge.accurate {{ background: #e2f0e4; color: #2c6435; }}
+                .benchmark-badge.inaccurate {{ background: #f8e4e2; color: #8c2f28; }}
+                .benchmark-missing {{ font-style: italic; color: var(--ink-3); }}
+
+                @media (max-width: 720px) {{
+                    body {{ padding: 20px 16px 40px; }}
+                    .chart-grid {{ grid-template-columns: 1fr; }}
+                    .query-pair {{ flex-direction: column; }}
+                    .query-corrected {{
+                        border-left: none;
+                        border-top: 2px dashed var(--border);
+                        padding-left: 0;
+                        padding-top: 12px;
+                    }}
+                }}
         </style>
         </head>
         <body>
             <h1>Antipattern Dashboard</h1>
+            {summary}
             {charts}
-            <h2>Detailed Antipattern Occurences</h2>
+            <h2>Detailed Antipattern Occurrences</h2>
             {sections}
         </body>
         </html>
