@@ -79,7 +79,11 @@ class DashboardModel:
             "durations": durations,
         }
 
-    def benchmark_stats(self) -> tuple[dict, dict]:
+    @staticmethod
+    def _geomean(values: list[float]) -> float:
+        return math.exp(sum(math.log(v) for v in values) / len(values))
+
+    def benchmark_stats(self) -> tuple[dict, float | None, dict]:
         event_type_by_id = {id(e): t.name for t, events in self.events_by_type.items() for e in events}
 
         speedups = defaultdict(list)
@@ -104,8 +108,11 @@ class DashboardModel:
                 accuracy_counts[pattern_type]["unknown"] += 1
 
         # geometric mean: speedups are ratios, so averaging must happen in log space
-        avg_speedup = {t: math.exp(sum(math.log(s) for s in v) / len(v)) for t, v in speedups.items() if v}
-        return avg_speedup, dict(accuracy_counts)
+        avg_speedup = {t: self._geomean(v) for t, v in speedups.items() if v}
+        # overall pooled over all events, so every rewrite counts once regardless of type
+        all_speedups = [s for v in speedups.values() for s in v]
+        overall_speedup = self._geomean(all_speedups) if all_speedups else None
+        return avg_speedup, overall_speedup, dict(accuracy_counts)
 
     # -----------------------------
     # Pattern Storage Entry access
@@ -249,22 +256,21 @@ class DashboardInformer(Informer):
     def _render(self, model: DashboardModel) -> str:
         stats = model.stats()
         dists = model.distributions()
-        avg_speedup, accuracy_counts = model.benchmark_stats()
+        avg_speedup, overall_speedup, accuracy_counts = model.benchmark_stats()
 
         return self._html_template(
-            summary=self._render_summary_tiles(stats, avg_speedup, accuracy_counts),
+            summary=self._render_summary_tiles(stats, overall_speedup, accuracy_counts),
             charts=self._render_charts(stats, dists, avg_speedup, accuracy_counts),
             sections=self._render_sections(model),
         )
 
-    def _render_summary_tiles(self, stats: dict, avg_speedup: dict, accuracy_counts: dict) -> str:
+    def _render_summary_tiles(self, stats: dict, overall_speedup: float | None, accuracy_counts: dict) -> str:
         total_instances = sum(stats["instance_counts"].values())
         total_queries = sum(stats["line_counts"].values())
 
         speedup_txt = "&ndash;"
-        if avg_speedup:
-            overall = sum(avg_speedup.values()) / len(avg_speedup)
-            speedup_txt = f"{overall:.1f}&times;"
+        if overall_speedup is not None:
+            speedup_txt = f"{overall_speedup:.1f}&times;"
 
         accurate = sum(c["accurate"] for c in accuracy_counts.values())
         checked = accurate + sum(c["inaccurate"] for c in accuracy_counts.values())
