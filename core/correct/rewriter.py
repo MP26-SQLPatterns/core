@@ -86,9 +86,13 @@ class LTJRewriter(Rewriter):
 
         transformed = parsed_second_record.transform(transformer)
 
-        transformed = transformed.join(
-            join_table_name,
-            on=f"{table_name}.{join_where_key}={join_table_name}.{join_on_key}",
+        # Comma-join plus a WHERE predicate: attaching an explicit JOIN to a
+        # comma-separated FROM list binds it to the last table, and an ON clause
+        # referencing a sibling table forces DuckDB into a cross product.
+        transformed = transformed.join(expressions.Join(this=expressions.to_table(join_table_name)))
+        transformed = transformed.where(
+            f"{table_name}.{join_where_key} = {join_table_name}.{join_on_key}",
+            append=True,
         )
 
         initial_where = parsed_initial_record.args.get("where")
