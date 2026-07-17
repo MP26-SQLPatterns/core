@@ -4,10 +4,10 @@ Ingests PatternEndEvents, fingerprints SQL, and tracks per-pattern statistics.
 
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
-import logging
 
 from core.models import LogRecord
 from core.models import PatternEvent
@@ -24,32 +24,33 @@ _LITERAL_RE = re.compile(
 
 _mask_cache: dict[int, str] = {}  # keyed by id(record) -- oder besser record.idx, falls vorhanden
 
+
 def mask_sql(sql: str) -> str:
     """Replace all literal values in a SQL string with '?' placeholders."""
     return _LITERAL_RE.sub("?", sql)
 
-def mask_sql_cached(record: "LogRecord") -> str:
-    key = record.idx 
+
+def mask_sql_cached(record: LogRecord) -> str:
+    key = record.idx
     cached = _mask_cache.get(key)
     if cached is None:
         cached = mask_sql(record.sql)
         _mask_cache[key] = cached
     return cached
 
+
 def fingerprints_of(records: list[LogRecord], n: int) -> list[str]:
     """Return masked SQL fingerprints for the first n records."""
     return [mask_sql_cached(r) for r in records[:n]]
 
 
-
-
 # ── StorageEntry ───────────────────────────────────────────────────────────────
+
 
 @dataclass
 class StorageEntry:
-
     pattern_type: PatternType
-    representative: list[str]           # masked SQL fingerprints of the first event
+    representative: list[str]  # masked SQL fingerprints of the first event
     pattern_occurences: int = 0
     total_number_of_queries: int = 0
 
@@ -84,6 +85,7 @@ class StorageEntry:
             f"pattern_occurences={self.pattern_occurences}, "
             f"representative={self.representative})"
         )
+
 
 class PatternStorage:
     """
@@ -192,7 +194,9 @@ class PatternStorage:
             for idx, entry in enumerate(sorted(entries, key=lambda e: e.pattern_occurences, reverse=True)):
                 # First line: index, stats, and first fingerprint
                 first_fp = entry.representative[0] if entry.representative else "(none)"
-                logger.info(f"  {idx:<4}  {entry.pattern_occurences:>5}  {entry.average_pattern_length:>7.1f}  {first_fp}")
+                logger.info(
+                    f"  {idx:<4}  {entry.pattern_occurences:>5}  {entry.average_pattern_length:>7.1f}  {first_fp}"
+                )
                 # Remaining fingerprints indented
                 for fp in entry.representative[1:]:
                     logger.info(f"  {'':4}  {'':5}  {'':7}  {fp}")
@@ -214,9 +218,4 @@ class PatternStorage:
         return pattern_type in self._store
 
     def __repr__(self) -> str:
-        return (
-            f"PatternLearningDB("
-            f"types={len(self._store)}, "
-            f"entries={len(self)}, "
-            f"match_n={self.match_n})"
-        )
+        return f"PatternLearningDB(types={len(self._store)}, entries={len(self)}, match_n={self.match_n})"

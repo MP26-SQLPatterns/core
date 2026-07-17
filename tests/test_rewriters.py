@@ -85,7 +85,8 @@ def test_ltj_rewriter_replaces_loop_lookup_with_customer_join():
 
     rewritten = LTJRewriter().rewrite_pattern(event)
 
-    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "FROM orders, lineitem, customer" in rewritten
+    assert "orders.o_custkey = customer.c_custkey" in rewritten
     assert "o_custkey = 57328" not in rewritten
     assert "l_orderkey = o_orderkey" in rewritten
     assert "l_returnflag = 'R'" in rewritten
@@ -104,7 +105,8 @@ def test_ltj_rewriter_accepts_initial_lookup_without_where_clause():
 
     rewritten = LTJRewriter().rewrite_pattern(event)
 
-    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "FROM orders, lineitem, customer" in rewritten
+    assert "orders.o_custkey = customer.c_custkey" in rewritten
     assert "o_custkey = 57328" not in rewritten
     assert "l_orderkey = o_orderkey" in rewritten
     assert "l_returnflag = 'R'" in rewritten
@@ -122,7 +124,8 @@ def test_ltj_rewriter_uses_fk_table_when_loop_query_starts_with_another_table():
 
     rewritten = LTJRewriter().rewrite_pattern(event)
 
-    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "FROM lineitem, orders, customer" in rewritten
+    assert "orders.o_custkey = customer.c_custkey" in rewritten
     assert "o_custkey = 57328" not in rewritten
     assert "l_orderkey = o_orderkey" in rewritten
 
@@ -148,7 +151,8 @@ GROUP BY l_orderkey, o_orderdate, o_shippriority""",
 
     rewritten = LTJRewriter().rewrite_pattern(event)
 
-    assert "JOIN customer ON orders.o_custkey = customer.c_custkey" in rewritten
+    assert "FROM orders, lineitem, customer" in rewritten
+    assert "orders.o_custkey = customer.c_custkey" in rewritten
     assert "o_custkey = 94115" not in rewritten
     assert "c_mktsegment = 'BUILDING'" in rewritten
 

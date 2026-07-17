@@ -19,7 +19,7 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
 )
 from core.inform.dashboard_informer import DashboardInformer
 from core.inform.query_benchmarker import QueryBenchmarker
-from core.models import PatternEvent, PatternEndEvent
+from core.models import PatternEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
@@ -37,12 +37,14 @@ def setup_logging(level: int = logging.DEBUG) -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
+
 def main():
     setup_logging(logging.INFO)
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
     workload = load_workload(workload_path)
 
     db_connection = duckdb.connect()
+    db_connection.execute("SET threads = 1")
     db_connection.execute("INSTALL tpch")
     db_connection.execute("LOAD tpch")
 
@@ -53,9 +55,7 @@ def main():
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE
-        for detector in detector_orchestrator.detectors
-        if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     rewriters = Rewriters()
@@ -67,7 +67,12 @@ def main():
     events_per_detector: PatternEventsPerDetector = defaultdict(list)
     all_events: list[PatternEvent] = []
 
-    for log_record in tqdm.tqdm(log_stream, total=len(workload.entries)):
+    for log_record in tqdm.tqdm(
+        log_stream,
+        total=len(workload.entries),
+        desc="Detecting",
+        unit="query",
+    ):
         events = detector_orchestrator.handle_query(log_record)
         current_events: list[PatternEvent] = []
         for detector, detector_events in events.items():
@@ -88,9 +93,15 @@ def main():
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
-    rewritten = rewriters.rewrite(all_events)
+    rewritten = [rewriters.rewrite_event(event) for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")]
     benchmarker = QueryBenchmarker(db_connection)
-    benchmark_map = QueryBenchmarker.create_benchmark_map(all_events, rewritten, benchmarker)
+    benchmark_events = tqdm.tqdm(all_events, desc="Benchmarking", unit="event")
+    benchmark_map = QueryBenchmarker.create_benchmark_map(benchmark_events, rewritten, benchmarker)
+    QueryBenchmarker.write_underperforming_cases(
+        all_events,
+        benchmark_map,
+        Path(__file__).parent.parent / "reports" / "underperforming_corrected_queries.json",
+    )
     informer.inform([], final=True, benchmarks=benchmark_map)
 
     pattern_storage.print_summary()
