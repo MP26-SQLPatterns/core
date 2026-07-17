@@ -16,7 +16,6 @@ class QueryBenchmarker:
     def __init__(self, conn: DuckDBPyConnection):
         self.conn = conn
 
-
     def benchmark(self, queries: list[str], as_transaction: bool = False, repetitions: int = 10):
         durations = []
         n_results = 0
@@ -30,13 +29,11 @@ class QueryBenchmarker:
     def result_counts(self, queries: list[str]) -> list[int]:
         return [len(self.conn.sql(q).fetchall()) for q in queries]
 
-
     def _run_queries(self, queries: list[str]) -> int:
         len_sum = 0
         for q in queries:
             len_sum += len(self.conn.sql(q).fetchall())
         return len_sum
-
 
     def _run_queries_as_transaction(self, queries: list[str]) -> int:
         len_sum = 0
@@ -100,9 +97,7 @@ class QueryBenchmarker:
             if rewritten_event is not None:
                 try:
                     rewritten_benchmark = benchmarker.benchmark([rewritten_event])
-                    accuracy = ResultCountChecker.is_accurate(
-                        event, event_result_counts, rewritten_benchmark[3]
-                    )
+                    accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
                     entry["rewritten"] = {
                         "mean": rewritten_benchmark[0],
                         "variance": rewritten_benchmark[1],

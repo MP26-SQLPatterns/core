@@ -19,7 +19,7 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
 )
 from core.inform.dashboard_informer import DashboardInformer
 from core.inform.query_benchmarker import QueryBenchmarker
-from core.models import PatternEvent, PatternEndEvent
+from core.models import PatternEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
@@ -36,6 +36,7 @@ def setup_logging(level: int = logging.DEBUG) -> None:
         format="%(asctime)s [%(levelname)s] %(filename)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+
 
 def main():
     setup_logging(logging.INFO)
@@ -54,9 +55,7 @@ def main():
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE
-        for detector in detector_orchestrator.detectors
-        if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     rewriters = Rewriters()
@@ -94,10 +93,7 @@ def main():
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
-    rewritten = [
-        rewriters.rewrite_event(event)
-        for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")
-    ]
+    rewritten = [rewriters.rewrite_event(event) for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")]
     benchmarker = QueryBenchmarker(db_connection)
     benchmark_events = tqdm.tqdm(all_events, desc="Benchmarking", unit="event")
     benchmark_map = QueryBenchmarker.create_benchmark_map(benchmark_events, rewritten, benchmarker)

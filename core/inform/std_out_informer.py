@@ -1,6 +1,8 @@
 import logging
-from core.models import PatternEndEvent, PatternEvent
+
 from core.inform.informer import Informer
+from core.models import PatternEndEvent
+from core.models import PatternEvent
 
 logger = logging.getLogger("informer")
 

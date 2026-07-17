@@ -1,15 +1,13 @@
 import re
+from collections import deque
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 from core.models import LogRecord
 from core.models import PatternType
 from schema.tpch import RELATIONSHIPS
-from collections import deque
 
-RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {
-    (r.target, r.source) for r in RELATIONSHIPS
-}
+RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
 
 _VARYING_PREDICATE_RE = re.compile(
     r"^([\w.]+)\s*=\s*(\d*)$",
@@ -59,24 +57,18 @@ class LoopToJoinBucket(simple_detector.Bucket):
     # Schema-level matching
     # ------------------------------------------------------------------
 
-    def schema_match(
-        self, plus_one_query: str, first_loop_query_candidate: str
-    ) -> bool:
+    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
         tableB_FK is a foreign key for tableA_PK"""
 
-        plus_one_query_select = simple_detector.extract_clause_set(
-            plus_one_query, "SELECT"
-        )
+        plus_one_query_select = simple_detector.extract_clause_set(plus_one_query, "SELECT")
 
         if not plus_one_query_select:
             return False
 
-        first_loop_query_candidate_where = simple_detector.extract_clause_set(
-            first_loop_query_candidate, "WHERE"
-        )
+        first_loop_query_candidate_where = simple_detector.extract_clause_set(first_loop_query_candidate, "WHERE")
         if not first_loop_query_candidate_where:
             return False
         else:
@@ -110,9 +102,9 @@ class LoopToJoinBucket(simple_detector.Bucket):
 
         base = self.entries[-1]
 
-        if simple_detector.cached_extract_clause_set(
-            query, "SELECT"
-        ) != simple_detector.cached_extract_clause_set(base, "SELECT"):
+        if simple_detector.cached_extract_clause_set(query, "SELECT") != simple_detector.cached_extract_clause_set(
+            base, "SELECT"
+        ):
             return False
 
         # queries must have the same number of selection predicates in the WHERE clause
@@ -123,25 +115,17 @@ class LoopToJoinBucket(simple_detector.Bucket):
             # there must be exactly one predicate that is different, therefore there are two elements that are not in both
             if len(differences) == 2:
                 parts = [
-                    re.split(
-                        r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE
-                    )
-                    for d in differences
+                    re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences
                 ]
                 # this predicate must be an '=' predicate where its variable is the same and only the value is different
                 if len(parts[0]) > 2 and len(parts[1]) > 2:
-                    if (
-                        parts[0][1] == "="
-                        and parts[1][1] == "="
-                        and parts[0][0] == parts[1][0]
-                    ):
+                    if parts[0][1] == "=" and parts[1][1] == "=" and parts[0][0] == parts[1][0]:
                         return True
 
         return False
 
 
 class LoopToJoinDetector(SimpleDetector):
-
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 7
@@ -154,9 +138,7 @@ class LoopToJoinDetector(SimpleDetector):
     def handle_query(self, log_record):
         self._plus_one_buffer.append(log_record)
         cutoff = max(
-            log_record.timestamp
-            - (self.PARTNERED_TIME * self.MINIMUM_PATTERN_LEN)
-            - self.SINGLE_TIME,
+            log_record.timestamp - (self.PARTNERED_TIME * self.MINIMUM_PATTERN_LEN) - self.SINGLE_TIME,
             0,
         )
         while self._plus_one_buffer and self._plus_one_buffer[0].timestamp < cutoff:
@@ -185,6 +167,4 @@ class LoopToJoinDetector(SimpleDetector):
         # no matching +1 query found; SimpleDetector will discard this bucket instead of emitting it
 
     def schema_match_records(self, plus_one, first_n):
-        return LoopToJoinBucket().schema_match(
-            plus_one.sql.replace("\n", " "), first_n.sql.replace("\n", " ")
-        )
+        return LoopToJoinBucket().schema_match(plus_one.sql.replace("\n", " "), first_n.sql.replace("\n", " "))
