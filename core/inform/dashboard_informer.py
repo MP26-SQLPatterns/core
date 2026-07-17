@@ -712,6 +712,14 @@ class DashboardInformer(Informer):
                     type: 'logarithmic',
                     // one decade below the smallest value so sub-1x bars stay visible
                     min: Math.pow(10, Math.floor(Math.log10(Math.min(...speedupData, 1)))),
+                    // keep only the 1-2-5 series so every gridline has a label
+                    afterBuildTicks: axis => {{
+                        axis.ticks = axis.ticks.filter(t => {{
+                            const mantissa = t.value / Math.pow(10, Math.floor(Math.log10(t.value)));
+                            return [1, 2, 5].some(m => Math.abs(mantissa - m) < 1e-9);
+                        }});
+                    }},
+                    ticks: {{ callback: value => value.toLocaleString() }},
                     title: {{ display: true, text: "Speedup (x, log scale)" }}
                 }}
             }}
