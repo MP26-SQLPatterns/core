@@ -25,7 +25,7 @@ from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream
 from core.workload import load_workload
 
-WORKLOAD = "default"
+WORKLOAD = "tiny"
 INCLUDE_LOOKALIKES = False
 
 
