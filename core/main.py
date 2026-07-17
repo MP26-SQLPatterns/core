@@ -37,6 +37,7 @@ def setup_logging(level: int = logging.DEBUG) -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
+
 def main():
     setup_logging(logging.INFO)
     workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
@@ -54,9 +55,7 @@ def main():
     detector_orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
     detector_orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE
-        for detector in detector_orchestrator.detectors
-        if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE for detector in detector_orchestrator.detectors if detector.PATTERN_TYPE is not None
     }
 
     rewriters = Rewriters()
@@ -94,10 +93,7 @@ def main():
 
     checker = ClaudeGroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES)
 
-    rewritten = [
-        rewriters.rewrite_event(event)
-        for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")
-    ]
+    rewritten = [rewriters.rewrite_event(event) for event in tqdm.tqdm(all_events, desc="Rewriting", unit="event")]
     benchmarker = QueryBenchmarker(db_connection)
     benchmark_events = tqdm.tqdm(all_events, desc="Benchmarking", unit="event")
     benchmark_map = QueryBenchmarker.create_benchmark_map(benchmark_events, rewritten, benchmarker)

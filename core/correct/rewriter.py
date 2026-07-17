@@ -7,6 +7,7 @@ from core.detect.simple_detector import simple_detector
 from core.models import PatternEvent
 from schema.tpch import relationship_keys
 
+
 class Rewriter:
     @abstractmethod
     def rewrite_pattern(self, event: PatternEvent) -> str:
@@ -110,6 +111,7 @@ class MPPRewriter(Rewriter):
 
         return transformed.sql()
 
+
 class MSPRewriter(Rewriter):
     @staticmethod
     def flatten_ands(expr: sqlglot.Expr) -> list[sqlglot.Expr]:
@@ -119,10 +121,16 @@ class MSPRewriter(Rewriter):
         return [expr]
 
     def rewrite_pattern(self, event: PatternEvent) -> str:
-        common_clause_set = set((entry.sql(), entry.__class__.__name__) for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this))
+        common_clause_set = set(
+            (entry.sql(), entry.__class__.__name__)
+            for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this)
+        )
         where_sets: list[set] = []
         for record in event.records:
-            where_set = set((entry.sql(), entry.__class__.__name__) for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(record.sql).args["where"].this))
+            where_set = set(
+                (entry.sql(), entry.__class__.__name__)
+                for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(record.sql).args["where"].this)
+            )
             where_sets.append(where_set)
             common_clause_set.intersection_update(where_set)
 
@@ -144,7 +152,7 @@ class MSPRewriter(Rewriter):
 
             # column = column, e.g. join predicate
             return None
-        
+
         def extract_name(sql):
             parsed_sql = sqlglot.parse_one(sql)
             left = parsed_sql.this
@@ -159,7 +167,7 @@ class MSPRewriter(Rewriter):
 
             # column = column, e.g. join predicate
             return None
-            
+
         def compare_values(left, right):
             def value(sql):
                 expr = sqlglot.parse_one(sql)
@@ -175,9 +183,8 @@ class MSPRewriter(Rewriter):
             right_value = value(right)
             return (left_value > right_value) - (left_value < right_value)
 
-
         merge_success = True
-        merged_range: tuple[tuple|None, tuple|None] = (None, None)
+        merged_range: tuple[tuple | None, tuple | None] = (None, None)
         for where_set in where_sets:
             if merge_success:
                 if len(where_set) != 2:
@@ -204,25 +211,41 @@ class MSPRewriter(Rewriter):
                         pass
                     else:
                         # attach to upper end, new upper bound
-                        if compare_values(merged_range[1][0], lower_bound[0]) >= 0 and compare_values(merged_range[0][0], lower_bound[0]) <= 0:
-                            if (merged_range[1][1] or lower_bound[1]) or (compare_values(lower_bound[0], merged_range[1][0]) < 0):
+                        if (
+                            compare_values(merged_range[1][0], lower_bound[0]) >= 0
+                            and compare_values(merged_range[0][0], lower_bound[0]) <= 0
+                        ):
+                            if (merged_range[1][1] or lower_bound[1]) or (
+                                compare_values(lower_bound[0], merged_range[1][0]) < 0
+                            ):
                                 merged_range = (merged_range[0], upper_bound)
                                 merge_success = True
                             else:
                                 merge_success = False
                         # attach to lower end, new lower bound
-                        elif compare_values(merged_range[0][0], upper_bound[0]) <= 0 and compare_values(merged_range[1][0], upper_bound[0]) >= 0:
-                            if (merged_range[0][1] or upper_bound[1]) or (compare_values(upper_bound[0], merged_range[0][0]) > 0):
+                        elif (
+                            compare_values(merged_range[0][0], upper_bound[0]) <= 0
+                            and compare_values(merged_range[1][0], upper_bound[0]) >= 0
+                        ):
+                            if (merged_range[0][1] or upper_bound[1]) or (
+                                compare_values(upper_bound[0], merged_range[0][0]) > 0
+                            ):
                                 merged_range = (lower_bound, merged_range[1])
                                 merge_success = True
                             else:
                                 merge_success = False
                         # new range is subset of merged range
-                        elif compare_values(merged_range[0][0], lower_bound[0]) <= 0 and compare_values(merged_range[1][0], upper_bound[0]) >= 0:
+                        elif (
+                            compare_values(merged_range[0][0], lower_bound[0]) <= 0
+                            and compare_values(merged_range[1][0], upper_bound[0]) >= 0
+                        ):
                             pass
 
                         # new range is superset of merged range
-                        elif compare_values(merged_range[0][0], lower_bound[0]) >= 0 and compare_values(merged_range[1][0], upper_bound[0]) <= 0:
+                        elif (
+                            compare_values(merged_range[0][0], lower_bound[0]) >= 0
+                            and compare_values(merged_range[1][0], upper_bound[0]) <= 0
+                        ):
                             merged_range = (lower_bound, upper_bound)
                             pass
                             merge_success = True
@@ -239,12 +262,7 @@ class MSPRewriter(Rewriter):
                 else:
                     merge_success = False
 
-
-        common_expr = (
-            expressions.and_(*(sql for sql, _ in common_clause_set))
-            if common_clause_set
-            else None
-        )
+        common_expr = expressions.and_(*(sql for sql, _ in common_clause_set)) if common_clause_set else None
 
         if merged_range[0] is None or merged_range[1] is None:
             merge_success = False
@@ -252,8 +270,8 @@ class MSPRewriter(Rewriter):
         if merge_success:
             name = extract_name(next(iter(where_sets[0]))[0])
             lower_expr = (expressions.GTE if merged_range[0][1] else expressions.GT)(
-            this=sqlglot.parse_one(name),
-            expression=sqlglot.parse_one(merged_range[0][0]),
+                this=sqlglot.parse_one(name),
+                expression=sqlglot.parse_one(merged_range[0][0]),
             )
 
             upper_expr = (expressions.LTE if merged_range[1][1] else expressions.LT)(
@@ -261,21 +279,12 @@ class MSPRewriter(Rewriter):
                 expression=sqlglot.parse_one(merged_range[1][0]),
             )
             range_expr = expressions.and_(lower_expr, upper_expr)
-            final_where = (
-                expressions.and_(common_expr, range_expr)
-                if common_expr
-                else range_expr
-            )
+            final_where = expressions.and_(common_expr, range_expr) if common_expr else range_expr
         else:
             # or merge
             or_expr = expressions.or_(
-                *[
-                    expressions.and_(*(sql for sql, _ in where_set))
-                    for where_set in where_sets
-                    if where_set
-                ]
+                *[expressions.and_(*(sql for sql, _ in where_set)) for where_set in where_sets if where_set]
             )
-
 
             final_where = (
                 expressions.and_(common_expr, expressions.Paren(this=or_expr))
@@ -287,9 +296,6 @@ class MSPRewriter(Rewriter):
         parsed_first_record.set("where", expressions.Where(this=final_where))
 
         return parsed_first_record.sql()
-        
-
-            
 
 
 class Rewriters:

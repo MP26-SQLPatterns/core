@@ -79,14 +79,10 @@ class DashboardModel:
         }
 
     def benchmark_stats(self) -> tuple[dict, dict]:
-        event_type_by_id = {
-            id(e): t.name for t, events in self.events_by_type.items() for e in events
-        }
+        event_type_by_id = {id(e): t.name for t, events in self.events_by_type.items() for e in events}
 
         speedups = defaultdict(list)
-        accuracy_counts = defaultdict(
-            lambda: {"accurate": 0, "inaccurate": 0, "unknown": 0}
-        )
+        accuracy_counts = defaultdict(lambda: {"accurate": 0, "inaccurate": 0, "unknown": 0})
 
         for eid, info in self._benchmarks.items():
             pattern_type = event_type_by_id.get(eid)
@@ -262,9 +258,7 @@ class DashboardInformer(Informer):
     # Sections
     # -----------------------------
     def _render_sections(self, model: DashboardModel) -> str:
-        return "".join(
-            self._render_pattern_section(t, model.entries(t)) for t in model.types()
-        )
+        return "".join(self._render_pattern_section(t, model.entries(t)) for t in model.types())
 
     def _render_entry(
         self,
@@ -277,12 +271,15 @@ class DashboardInformer(Informer):
 
         concrete_section = ""
         if concrete_events:
-            concrete_items = "".join(f"""
+            concrete_items = "".join(
+                f"""
                 <details class="concrete-pattern">
                     <summary><b>Variant {idx + 1}:</b> {self._variant_description(event)}</summary>
                     {self._format_concrete_query_sequence(event)}
                 </details>
-                """ for idx, event in enumerate(concrete_events))
+                """
+                for idx, event in enumerate(concrete_events)
+            )
             concrete_section = f"""
             <details class="concrete-patterns">
                 <summary> <b>{len(concrete_events)} concrete pattern variant(s) and suggested corrections.</b></summary>
@@ -310,9 +307,7 @@ class DashboardInformer(Informer):
 
         first_sql = event.records[0].sql.strip()
         first_sql = re.sub(r"\s+", " ", first_sql)
-        escaped_sql = (
-            first_sql.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        )
+        escaped_sql = first_sql.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
         literal_match = None
         for m in _LITERAL_RE.finditer(escaped_sql):
@@ -383,9 +378,7 @@ class DashboardInformer(Informer):
 
     def _highlight_literals(self, sql: str) -> str:
         """Highlight exactly the substrings mask_sql() would replace; uses the same regex"""
-        return _LITERAL_RE.sub(
-            lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql
-        )
+        return _LITERAL_RE.sub(lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql)
 
     def _escape_html(self, s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -407,8 +400,7 @@ class DashboardInformer(Informer):
 
     def _format_concrete_query_sequence_uncached(self, event: PatternEndEvent) -> str:
         originals = "\n\n".join(
-            f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}"
-            for i, record in enumerate(event.records)
+            f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}" for i, record in enumerate(event.records)
         )
 
         info = self._benchmarks.get(id(event))
@@ -416,10 +408,10 @@ class DashboardInformer(Informer):
 
         if rewritten_sql:
             pretty_sql = self._format_sql(rewritten_sql)
-            corrected_body = f"<b>-- Corrected Query --</b>\n{self._highlight_question_marks(self._escape_html(pretty_sql))}"
-            corrected_html = (
-                f"<pre class='query-corrected-content'>{corrected_body}</pre>"
+            corrected_body = (
+                f"<b>-- Corrected Query --</b>\n{self._highlight_question_marks(self._escape_html(pretty_sql))}"
             )
+            corrected_html = f"<pre class='query-corrected-content'>{corrected_body}</pre>"
 
             benchmark_html = self._render_benchmark(info)
             if benchmark_html:
@@ -431,7 +423,9 @@ class DashboardInformer(Informer):
                     "</div>"
                 )
         else:
-            corrected_html = "<pre><span class='corrected-placeholder'>TODO: place the corrected query here</span></pre>"
+            corrected_html = (
+                "<pre><span class='corrected-placeholder'>TODO: place the corrected query here</span></pre>"
+            )
 
         return f"""
             <div class="query-pair">
@@ -458,11 +452,7 @@ class DashboardInformer(Informer):
         badge = ""
         if accurate is not None:
             badge_class = "accurate" if accurate else "inaccurate"
-            badge_text = (
-                "accurate: result count matches"
-                if accurate
-                else "inaccurate: result count mismatch"
-            )
+            badge_text = "accurate: result count matches" if accurate else "inaccurate: result count mismatch"
             badge = f'<span class="benchmark-badge {badge_class}">{badge_text}</span>'
 
         return f"""
@@ -475,9 +465,7 @@ class DashboardInformer(Informer):
     # -----------------------------
     # Charts
     # -----------------------------
-    def _render_charts(
-        self, stats: dict, dists: dict, avg_speedup: dict, accuracy_counts: dict
-    ) -> str:
+    def _render_charts(self, stats: dict, dists: dict, avg_speedup: dict, accuracy_counts: dict) -> str:
         length_bins = defaultdict(lambda: defaultdict(int))
         duration_bins = defaultdict(lambda: defaultdict(int))
 
@@ -505,10 +493,8 @@ class DashboardInformer(Informer):
 
         def to_pct(values, totals):
             return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals)]
-        
-        accuracy_totals = [
-            sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values)
-        ]
+
+        accuracy_totals = [sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values)]
         accurate_pct = to_pct(accurate_values, accuracy_totals)
         inaccurate_pct = to_pct(inaccurate_values, accuracy_totals)
         unknown_pct = to_pct(unknown_values, accuracy_totals)

@@ -12,7 +12,9 @@ from core.models import PatternStartEvent
 
 #### REGEX ####
 
-CLAUSE_BOUNDARY = r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+CLAUSE_BOUNDARY = (
+    r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
+)
 
 SELECT_REGEX = re.compile(
     r"\bSELECT\b\s*(?P<select>.*?)(?=\bFROM\b)",
@@ -95,6 +97,7 @@ class Bucket:
         self.entries.append(record)
         self.last_updated = record.timestamp
         self.cached_clauses = {}
+
     @classmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         return None
@@ -111,9 +114,7 @@ class Bucket:
 class SimpleDetector(Detector):
     def __init__(self, enable_incomplete_knowledge=True):
         super().__init__()
-        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(
-            list[LogRecord]
-        )
+        self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
         self.buckets = OrderedDict()
         self._hash_index: dict[int, set] = defaultdict(set)
         self._user_index: dict[int, set] = defaultdict(set)
@@ -176,9 +177,7 @@ class SimpleDetector(Detector):
             if not b.is_complete():
                 self.on_threshold_reached(b)
             if b.is_complete():
-                events.append(
-                    PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries)
-                )
+                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
         self.started_buckets.discard(b.id)
         self._remove_bucket_from_index(key, b)
         for record in b.entries:
@@ -203,14 +202,8 @@ class SimpleDetector(Detector):
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
 
-            single_expired = (
-                len(b.entries) == 1
-                and b.last_updated < log_record.timestamp - self.SINGLE_TIME
-            )
-            partnered_expired = (
-                len(b.entries) > 1
-                and b.last_updated < log_record.timestamp - self.PARTNERED_TIME
-            )
+            single_expired = len(b.entries) == 1 and b.last_updated < log_record.timestamp - self.SINGLE_TIME
+            partnered_expired = len(b.entries) > 1 and b.last_updated < log_record.timestamp - self.PARTNERED_TIME
             if single_expired or partnered_expired:
                 self._finalize_bucket(key, b, events)
                 self.buckets.pop(key)
@@ -246,10 +239,7 @@ class SimpleDetector(Detector):
                     bucket.hash = new_hash
                     self._hash_index_bucket(matched_key, bucket)
             if self.enable_incomplete_knowledge:
-                if (
-                    len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD
-                    and bucket.id not in self.started_buckets
-                ):
+                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
                     self.started_buckets.add(bucket.id)
                     self.on_threshold_reached(bucket)
                     if bucket.is_complete():

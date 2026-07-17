@@ -9,7 +9,12 @@ from core.models import PatternType
 
 # Clauses that must be identical across all members of a pattern instance.
 # These form both the bucket hash and the fast-path equality check in matches().
-_STATIC_CLAUSES = ("FROM", "GROUP BY", "ORDER BY", "HAVING") #TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
+_STATIC_CLAUSES = (
+    "FROM",
+    "GROUP BY",
+    "ORDER BY",
+    "HAVING",
+)  # TODO: add SELECT here once the log generator bug is fixed, that for group subtype select my differ
 
 
 def _query_static_signature(record: LogRecord) -> str:
@@ -23,7 +28,7 @@ def _query_static_signature(record: LogRecord) -> str:
 
 
 # ---------------------------------------------------------------------------
-# REGEX helpers 
+# REGEX helpers
 # ---------------------------------------------------------------------------
 
 DECOMPOSED_RANGE_REGEX = re.compile(
@@ -51,6 +56,7 @@ DECOMPOSED_LIST_REGEX = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE | re.DOTALL,
 )
+
 
 def extract_date_range(sql: str):
     match = DECOMPOSED_RANGE_REGEX.search(sql)
@@ -121,6 +127,7 @@ def is_list_subpattern(current_sql: str, base_sql: str):
 
     return lists_match
 
+
 # ---------------------------------------------------------------------------
 # Bucket
 # ---------------------------------------------------------------------------
@@ -137,11 +144,9 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
     def _base_clauses(self, clause: str) -> frozenset[str]:
         """Return cached clause set for the current base entry"""
-    
+
         if clause not in self.cached_clauses:
-            self.cached_clauses[clause] = cached_extract_clause_set(
-                self.entries[-1], clause
-            )
+            self.cached_clauses[clause] = cached_extract_clause_set(self.entries[-1], clause)
         return self.cached_clauses[clause]
 
     def matches(self, query: LogRecord) -> bool:
@@ -152,7 +157,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
         for clause in _STATIC_CLAUSES:
             if cached_extract_clause_set(query, clause) != self._base_clauses(clause):
                 return False
-        
+
         # unified WHERE diff check — replaces all three regex subpattern checks
         current_where = cached_extract_clause_set(query, "WHERE")
         base_where = self._base_clauses("WHERE")
@@ -163,8 +168,7 @@ class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
 
         differences = current_where.symmetric_difference(base_where)
 
-        
-        if (not 0 < len(differences) <= 4):
+        if not 0 < len(differences) <= 4:
             return False
 
         # --- Slow path: subpattern checks (regex-heavy) ----------------------
