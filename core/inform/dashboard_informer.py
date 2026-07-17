@@ -103,7 +103,8 @@ class DashboardModel:
             else:
                 accuracy_counts[pattern_type]["unknown"] += 1
 
-        avg_speedup = {t: sum(v) / len(v) for t, v in speedups.items() if v}
+        # geometric mean: speedups are ratios, so averaging must happen in log space
+        avg_speedup = {t: math.exp(sum(math.log(s) for s in v) / len(v)) for t, v in speedups.items() if v}
         return avg_speedup, dict(accuracy_counts)
 
     # -----------------------------
@@ -692,7 +693,7 @@ class DashboardInformer(Informer):
             maintainAspectRatio: false,
             plugins: {{
                 legend: {{ display: false }},
-                title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type" }},
+                title: {{ display: true, text: "Average Rewrite Speedup by Pattern Type (geometric mean)" }},
                 annotation: {{
                     annotations: [{{
                         type: 'line',
@@ -707,7 +708,20 @@ class DashboardInformer(Informer):
                 }}
             }},
             scales: {{
-                y: {{ title: {{ display: true, text: "Speedup (x)" }}, beginAtZero: true }}
+                y: {{
+                    type: 'logarithmic',
+                    // one decade below the smallest value so sub-1x bars stay visible
+                    min: Math.pow(10, Math.floor(Math.log10(Math.min(...speedupData, 1)))),
+                    // keep only the 1-2-5 series so every gridline has a label
+                    afterBuildTicks: axis => {{
+                        axis.ticks = axis.ticks.filter(t => {{
+                            const mantissa = t.value / Math.pow(10, Math.floor(Math.log10(t.value)));
+                            return [1, 2, 5].some(m => Math.abs(mantissa - m) < 1e-9);
+                        }});
+                    }},
+                    ticks: {{ callback: value => value.toLocaleString() }},
+                    title: {{ display: true, text: "Speedup (x, log scale)" }}
+                }}
             }}
         }}
         }});
