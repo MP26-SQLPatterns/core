@@ -19,7 +19,7 @@ from core.detect.simple_detector.not_merging_selection_predicates.not_merging_se
 )
 from core.inform.dashboard_informer import DashboardInformer
 from core.inform.query_benchmarker import QueryBenchmarker
-from core.models import PatternEvent, PatternEndEvent
+from core.models import PatternEvent
 from core.models import PatternType
 from core.pattern_storage.pattern_storage import PatternStorage
 from core.workload import get_log_stream

@@ -1,11 +1,11 @@
 import re
+from collections import deque
 
 import core.detect.simple_detector.simple_detector as simple_detector
 from core.detect.simple_detector.simple_detector import SimpleDetector
 from core.models import LogRecord
 from core.models import PatternType
 from schema.tpch import RELATIONSHIPS
-from collections import deque
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
 

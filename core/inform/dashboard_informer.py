@@ -1,20 +1,21 @@
-import logging
-import webbrowser
+import difflib
 import json
+import logging
 import math
 import re
-import difflib
-import sqlparse  # usefull for formatting the corrected query nicely
+import webbrowser
+from collections import defaultdict
 from pathlib import Path
-from abc import ABC, abstractmethod
-from collections import defaultdict, Counter
-from core.models import PatternEndEvent, PatternEvent, PatternType
+
+import sqlparse  # usefull for formatting the corrected query nicely
+
 from core.inform.informer import Informer
-from core.pattern_storage.pattern_storage import (
-    PatternStorage,
-    StorageEntry,
-    _LITERAL_RE,
-)
+from core.models import PatternEndEvent
+from core.models import PatternEvent
+from core.models import PatternType
+from core.pattern_storage.pattern_storage import _LITERAL_RE
+from core.pattern_storage.pattern_storage import PatternStorage
+from core.pattern_storage.pattern_storage import StorageEntry
 
 logger = logging.getLogger("informer")
 

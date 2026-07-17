@@ -305,7 +305,7 @@ def extract_clause_set(query: str, clause: str) -> set[str]:
 _clause_cache: dict[tuple[int, str], frozenset[str]] = {}
 
 
-def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str]:
+def cached_extract_clause_set(record: LogRecord, clause: str) -> frozenset[str]:
     """Like extract_clause_set but memoised on the record's logical index."""
     key = (record.idx, clause)
     if key not in _clause_cache:
@@ -314,7 +314,7 @@ def cached_extract_clause_set(record: "LogRecord", clause: str) -> frozenset[str
     return _clause_cache[key]
 
 
-def evict_clause_cache(record: "LogRecord") -> None:
+def evict_clause_cache(record: LogRecord) -> None:
     """Remove all cached clause sets for a record."""
     for clause in list(CLAUSE_CONFIG):
         _clause_cache.pop((record.idx, clause), None)

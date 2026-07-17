@@ -4,10 +4,10 @@ Ingests PatternEndEvents, fingerprints SQL, and tracks per-pattern statistics.
 
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
-import logging
 
 from core.models import LogRecord
 from core.models import PatternEvent
@@ -30,7 +30,7 @@ def mask_sql(sql: str) -> str:
     return _LITERAL_RE.sub("?", sql)
 
 
-def mask_sql_cached(record: "LogRecord") -> str:
+def mask_sql_cached(record: LogRecord) -> str:
     key = record.idx
     cached = _mask_cache.get(key)
     if cached is None:
