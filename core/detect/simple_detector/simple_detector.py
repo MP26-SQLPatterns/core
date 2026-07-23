@@ -17,9 +17,9 @@ CLAUSE_BOUNDARY = (
 )
 
 SELECT_REGEX = re.compile(
-    r"\bSELECT\b\s*(?P<select>.*?)(?=\bFROM\b)",
+    r"\bSELECT\b\s*(?:DISTINCT\s+)?(?P<select>.*?)(?=\bFROM\b)",
     flags=re.IGNORECASE | re.DOTALL,
-)  # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
+) # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
 
 FROM_REGEX = re.compile(
     r"\bFROM\b\s*(?P<from>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
