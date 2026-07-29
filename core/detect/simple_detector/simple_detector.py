@@ -283,20 +283,25 @@ def normalize(token: str) -> str:
     return re.sub(r"\s+", " ", token.strip().lower())
 
 
-def extract_clause_set(query: str, clause: str) -> set[str]:
-    """General function to match a query to a regex to extract certain clauses as a set."""
+def extract_clause_list(query: str, clause: str) -> list[str]:
+    """Extract a query clause while preserving the order of its parts."""
     config = CLAUSE_CONFIG[clause]
     match = config["regex"].search(query)
 
     if not match:
-        return set()
+        return []
 
     if config.get("group") is None:
         content = match.group(0)
     else:
         content = match.group(config["group"])
     parts = re.split(config["split"], content.strip(), flags=re.IGNORECASE)
-    return {part.strip() for part in parts if part.strip()}
+    return [part.strip() for part in parts if part.strip()]
+
+
+def extract_clause_set(query: str, clause: str) -> set[str]:
+    """Extract a query clause as a set for order-independent detection."""
+    return set(extract_clause_list(query, clause))
 
 
 # ---------------------------------------------------------------------------
