@@ -1,3 +1,4 @@
+import argparse
 import logging
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ from core.workload import load_workload
 
 logger = logging.getLogger("main")
 
-WORKLOAD = "tiny"
+DEFAULT_WORKLOAD = "default"
 INCLUDE_LOOKALIKES = False
 
 
@@ -34,6 +35,24 @@ def setup_logging(level: int = logging.INFO) -> None:
         format="%(asctime)s [%(levelname)s] %(filename)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Detect, rewrite and benchmark inefficient SQL access patterns in a workload."
+    )
+    parser.add_argument(
+        "--workload",
+        default=DEFAULT_WORKLOAD,
+        help="workload directory under workloads/ (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--include-lookalikes",
+        action="store_true",
+        default=INCLUDE_LOOKALIKES,
+        help="count annotated lookalike queries as ground-truth instances",
+    )
+    return parser.parse_args()
 
 
 def detect(orchestrator: DetectorOrchestrator, workload) -> list[PatternEvent]:
@@ -84,7 +103,8 @@ def benchmark(end_events, rewritten, benchmarker) -> dict[int, dict]:
 
 def main():
     setup_logging()
-    workload_path = Path(__file__).parent.parent / "workloads" / WORKLOAD
+    args = parse_args()
+    workload_path = Path(__file__).parent.parent / "workloads" / args.workload
     workload = load_workload(workload_path)
 
     db_connection = create_tpch_database(workload.manifest.config["data_sf"])
@@ -123,7 +143,7 @@ def main():
     for informer in informers:
         informer.inform(final=True, benchmarks=benchmark_map)
 
-    GroundTruthChecker(workload, include_lookalikes=INCLUDE_LOOKALIKES).check(
+    GroundTruthChecker(workload, include_lookalikes=args.include_lookalikes).check(
         end_events, pattern_types=enabled_pattern_types
     )
 
