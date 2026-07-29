@@ -66,6 +66,7 @@ uv run sql-pattern-detector --workload default --include-lookalikes
 
 - `--workload <name>` selects a directory under `workloads/` (defaults to the `DEFAULT_WORKLOAD` constant in [`core/main.py`](core/main.py)).
 - `--include-lookalikes` counts annotated lookalike queries as ground-truth pattern instances during evaluation.
+- `--samples-per-pattern <n>` benchmarks at most `n` occurrences per distinct pattern (spread across occurrence length) instead of every occurrence; `0` benchmarks all. Detection and ground-truth evaluation always cover every occurrence — only benchmarking is sampled.
 
 The defaults live as module-level constants in `core/main.py`, so running with no arguments keeps the previous behaviour.
 

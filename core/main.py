@@ -26,6 +26,9 @@ logger = logging.getLogger("main")
 
 DEFAULT_WORKLOAD = "default"
 INCLUDE_LOOKALIKES = False
+# Occurrences of the same pattern share a fingerprint but differ in literals and
+# length; benchmark a representative sample per distinct pattern instead of all.
+BENCHMARK_SAMPLES_PER_PATTERN = 3
 
 
 def setup_logging(level: int = logging.INFO) -> None:
@@ -51,6 +54,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         default=INCLUDE_LOOKALIKES,
         help="count annotated lookalike queries as ground-truth instances",
+    )
+    parser.add_argument(
+        "--samples-per-pattern",
+        type=int,
+        default=BENCHMARK_SAMPLES_PER_PATTERN,
+        help="max occurrences to benchmark per distinct pattern; 0 benchmarks all (default: %(default)s)",
     )
     return parser.parse_args()
 
@@ -127,15 +136,20 @@ def main():
     end_events = [e for e in all_events if isinstance(e, PatternEndEvent)]
     pattern_storage.record_many(end_events)
 
+    # Storage groups occurrences by fingerprint; benchmark a representative sample
+    # per distinct pattern rather than every occurrence.
+    benchmark_events = pattern_storage.sample_events(args.samples_per_pattern)
+
     rewriters = Rewriters()
     rewritten = [
-        rewriters.rewrite_event(event) for event in tqdm.tqdm(end_events, desc="Rewriting patterns", unit=" patterns")
+        rewriters.rewrite_event(event)
+        for event in tqdm.tqdm(benchmark_events, desc="Rewriting patterns", unit=" patterns")
     ]
 
     benchmarker = QueryBenchmarker(db_connection)
-    benchmark_map = benchmark(end_events, rewritten, benchmarker)
+    benchmark_map = benchmark(benchmark_events, rewritten, benchmarker)
     QueryBenchmarker.write_underperforming_cases(
-        end_events,
+        benchmark_events,
         benchmark_map,
         Path(__file__).parent.parent / "reports" / "underperforming_corrected_queries.json",
     )

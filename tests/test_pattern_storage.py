@@ -76,6 +76,51 @@ def test_types_items_and_len_reflect_all_recorded_types():
     assert dict(storage.items()).keys() == set(storage.types())
 
 
+def sized_lj_event(n: int) -> PatternEndEvent:
+    # n records that all mask to the same fingerprint, so they collapse into one entry
+    return event(PatternType.LoopToJoin, [f"SELECT o_orderkey FROM orders WHERE o_custkey = {i}" for i in range(n)])
+
+
+def test_sample_events_returns_all_when_under_cap():
+    storage = PatternStorage(match_n=3)
+    for n in (3, 5, 7):
+        storage.record(sized_lj_event(n))
+
+    assert len(storage.sample_events(5)) == 3
+    assert len(storage.sample_events(0)) == 3  # 0 = no cap
+
+
+def test_sample_events_caps_and_spreads_by_length():
+    storage = PatternStorage(match_n=3)
+    for n in (3, 5, 7, 9, 11):
+        storage.record(sized_lj_event(n))
+
+    lengths = sorted(len(e.records) for e in storage.sample_events(3))
+    assert lengths == [3, 7, 11]  # shortest, median, longest
+
+
+def test_sample_events_single_picks_median_length():
+    storage = PatternStorage(match_n=3)
+    for n in (3, 5, 7, 9, 11):
+        storage.record(sized_lj_event(n))
+
+    sampled = storage.sample_events(1)
+    assert len(sampled) == 1
+    assert len(sampled[0].records) == 7
+
+
+def test_sample_events_caps_each_entry_independently():
+    storage = PatternStorage(match_n=3)
+    for n in (3, 5, 7):
+        storage.record(sized_lj_event(n))
+    for n in (3, 5, 7):
+        storage.record(
+            event(PatternType.NotMergingProjectionPredicates, [f"SELECT c FROM t WHERE k = {i}" for i in range(n)])
+        )
+
+    assert len(storage.sample_events(2)) == 4  # 2 per entry across 2 entries
+
+
 def test_all_entries_sorted_by_occurrences_descending():
     storage = PatternStorage(match_n=2)
     frequent = [f"SELECT a FROM t WHERE k = {k}" for k in (1, 2)]

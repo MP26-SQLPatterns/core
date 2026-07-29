@@ -149,6 +149,29 @@ class PatternStorage:
             reverse=(sort_by != "pattern_type"),
         )
 
+    def sample_events(self, per_entry: int) -> list[PatternEvent]:
+        """Return a representative subset of recorded events: at most `per_entry`
+        occurrences per distinct pattern entry, spread across occurrence length
+        (shortest, longest, and evenly in between). `per_entry <= 0` returns
+        every recorded event.
+        """
+        sampled: list[PatternEvent] = []
+        for entry in self.all_entries():
+            events = entry.events
+            if per_entry <= 0 or len(events) <= per_entry:
+                sampled.extend(events)
+                continue
+
+            ordered = sorted(events, key=lambda e: len(e.records))
+            if per_entry == 1:
+                sampled.append(ordered[len(ordered) // 2])  # median length
+                continue
+
+            step = (len(ordered) - 1) / (per_entry - 1)
+            picked = sorted({round(i * step) for i in range(per_entry)})
+            sampled.extend(ordered[i] for i in picked)
+        return sampled
+
     def __len__(self) -> int:
         """Total number of PatternEntries across all types."""
         return sum(len(group) for group in self._store.values())
