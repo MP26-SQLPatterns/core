@@ -7,9 +7,9 @@ from pathlib import Path
 from duckdb import DuckDBPyConnection
 from duckdb import Error as DuckDBError
 
-from core.inform.result_count_checker import ResultCountChecker
+from core.correct.result_count_checker import ResultCountChecker
 
-logger = logging.getLogger("query_benchmarker")
+logger = logging.getLogger("benchmarker")
 
 
 class QueryBenchmarker:
@@ -47,73 +47,55 @@ class QueryBenchmarker:
             raise
         return len_sum
 
-    def create_benchmark_map(all_events, rewritten, benchmarker):
-        benchmark_map: dict[int, dict] = {}
-        for event, rewritten_event in zip(all_events, rewritten, strict=False):
-            event_sql_list = [r.sql for r in event.records]
-            entry = {
-                "rewritten_sql": rewritten_event,
-                "original": None,
-                "original_txn": None,
-                "rewritten": None,
-                "accurate": None,
+    @staticmethod
+    def benchmark_event(event, rewritten_event, benchmarker) -> dict:
+        """Benchmark one pattern occurrence and its rewrite. Never raises on a
+        query error; a failed step just stays None in the returned entry."""
+        event_sql_list = [r.sql for r in event.records]
+        entry = {
+            "rewritten_sql": rewritten_event,
+            "original": None,
+            "rewritten": None,
+            "accurate": None,
+        }
+
+        try:
+            event_result_counts = benchmarker.result_counts(event_sql_list)
+            orig_bench = benchmarker.benchmark(event_sql_list)
+            entry["original"] = {
+                "mean": orig_bench[0],
+                "variance": orig_bench[1],
+                "stdev": orig_bench[2],
+                "n_results": orig_bench[3],
             }
+        except DuckDBError as error:
+            logger.warning(
+                "Original benchmark failed for %s event %s; treating it as unknown: %s",
+                event.type,
+                event.id,
+                error,
+            )
+            return entry
 
+        if rewritten_event is not None:
             try:
-                event_result_counts = benchmarker.result_counts(event_sql_list)
-                orig_bench = benchmarker.benchmark(event_sql_list)
-                entry["original"] = {
-                    "mean": orig_bench[0],
-                    "variance": orig_bench[1],
-                    "stdev": orig_bench[2],
-                    "n_results": orig_bench[3],
+                rewritten_benchmark = benchmarker.benchmark([rewritten_event])
+                accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
+                entry["rewritten"] = {
+                    "mean": rewritten_benchmark[0],
+                    "variance": rewritten_benchmark[1],
+                    "stdev": rewritten_benchmark[2],
+                    "n_results": rewritten_benchmark[3],
                 }
+                entry["accurate"] = accuracy
             except DuckDBError as error:
                 logger.warning(
-                    "Original benchmark failed for %s event %s; treating it as unknown: %s",
+                    "Rewritten benchmark failed for %s event %s; treating it as unknown: %s",
                     event.type,
                     event.id,
                     error,
                 )
-                benchmark_map[id(event)] = entry
-                continue
-
-            try:
-                orig_txn_bench = benchmarker.benchmark(event_sql_list, as_transaction=True)
-                entry["original_txn"] = {
-                    "mean": orig_txn_bench[0],
-                    "variance": orig_txn_bench[1],
-                    "stdev": orig_txn_bench[2],
-                    "n_results": orig_txn_bench[3],
-                }
-            except DuckDBError as error:
-                logger.warning(
-                    "Transactional benchmark failed for %s event %s; continuing without it: %s",
-                    event.type,
-                    event.id,
-                    error,
-                )
-
-            if rewritten_event is not None:
-                try:
-                    rewritten_benchmark = benchmarker.benchmark([rewritten_event])
-                    accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
-                    entry["rewritten"] = {
-                        "mean": rewritten_benchmark[0],
-                        "variance": rewritten_benchmark[1],
-                        "stdev": rewritten_benchmark[2],
-                        "n_results": rewritten_benchmark[3],
-                    }
-                    entry["accurate"] = accuracy
-                except DuckDBError as error:
-                    logger.warning(
-                        "Rewritten benchmark failed for %s event %s; treating it as unknown: %s",
-                        event.type,
-                        event.id,
-                        error,
-                    )
-            benchmark_map[id(event)] = entry
-        return benchmark_map
+        return entry
 
     @staticmethod
     def write_underperforming_cases(all_events, benchmark_map: dict[int, dict], output_path: Path) -> None:

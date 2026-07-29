@@ -1,10 +1,11 @@
 from abc import abstractmethod
+from typing import ClassVar
 
 import sqlglot
 import sqlglot.expressions as expressions
 
-from core.detect.simple_detector import simple_detector
 from core.models import PatternEvent
+from core.utils import extract_clause_set
 from schema.tpch import relationship_keys
 
 
@@ -107,13 +108,52 @@ class MPPRewriter(Rewriter):
     def rewrite_pattern(self, event: PatternEvent) -> str:
         final_clause_set = set()
         for record in event.records:
-            final_clause_set = final_clause_set.union(simple_detector.extract_clause_set(record.sql, "SELECT"))
+            final_clause_set = final_clause_set.union(extract_clause_set(record.sql, "SELECT"))
 
         parsed_first_record = sqlglot.parse_one(event.records[0].sql)
 
         transformed = parsed_first_record.select(*final_clause_set, append=False, copy=False)
 
         return transformed.sql()
+
+
+def _predicate_value(sql: str) -> str | None:
+    """Return the literal side of a `column <op> value` predicate (or None for column=column)."""
+    parsed_sql = sqlglot.parse_one(sql)
+    left, right = parsed_sql.this, parsed_sql.expression
+    if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
+        return right.sql()
+    if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
+        return left.sql()
+    return None
+
+
+def _predicate_name(sql: str) -> str | None:
+    """Return the column side of a `column <op> value` predicate (or None for column=column)."""
+    parsed_sql = sqlglot.parse_one(sql)
+    left, right = parsed_sql.this, parsed_sql.expression
+    if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
+        return left.sql()
+    if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
+        return right.sql()
+    return None
+
+
+def _compare_values(left: str, right: str) -> int:
+    """Three-way compare two literal SQL fragments (numeric if possible, else string)."""
+
+    def value(sql):
+        expr = sqlglot.parse_one(sql)
+        if isinstance(expr, expressions.Cast):
+            expr = expr.this
+        if isinstance(expr, expressions.Literal) and not expr.is_string:
+            return float(expr.this)
+        if isinstance(expr, expressions.Literal):
+            return expr.this
+        return sql
+
+    left_value, right_value = value(left), value(right)
+    return (left_value > right_value) - (left_value < right_value)
 
 
 class MSPRewriter(Rewriter):
@@ -124,147 +164,123 @@ class MSPRewriter(Rewriter):
 
         return [expr]
 
-    def rewrite_pattern(self, event: PatternEvent) -> str:
-        common_clause_set = set(
-            (entry.sql(), entry.__class__.__name__)
-            for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this)
-        )
-        where_sets: list[set] = []
-        for record in event.records:
-            where_set = set(
-                (entry.sql(), entry.__class__.__name__)
-                for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(record.sql).args["where"].this)
-            )
-            where_sets.append(where_set)
-            common_clause_set.intersection_update(where_set)
+    @staticmethod
+    def _range_bounds(where_set) -> tuple:
+        """Parse a 2-sided range where-set into (lower, upper, ok). Each bound is
+        (value, inclusive); ok is False if the set is not a clean numeric range."""
+        ok = len(where_set) == 2
+        lower_bound = upper_bound = None
+        for clause_sql, kind in where_set:
+            if kind == "LT":
+                upper_bound = (_predicate_value(clause_sql), False)
+            elif kind == "LTE":
+                upper_bound = (_predicate_value(clause_sql), True)
+            elif kind == "GT":
+                lower_bound = (_predicate_value(clause_sql), False)
+            elif kind == "GTE":
+                lower_bound = (_predicate_value(clause_sql), True)
+            else:
+                ok = False
+        return lower_bound, upper_bound, ok
 
-        # remove common clauses from where set
-        for where_set in where_sets:
-            where_set.difference_update(common_clause_set)
+    @staticmethod
+    def _combine_ranges(merged_range, lower_bound, upper_bound) -> tuple:
+        """Merge a new [lower, upper] range into merged_range. Returns
+        (merged_range, success); success is None when it should stay unchanged."""
+        low, high = merged_range
+        # attach to upper end, new upper bound
+        if _compare_values(high[0], lower_bound[0]) >= 0 and _compare_values(low[0], lower_bound[0]) <= 0:
+            if (high[1] or lower_bound[1]) or _compare_values(lower_bound[0], high[0]) < 0:
+                return (low, upper_bound), True
+            return merged_range, False
+        # attach to lower end, new lower bound
+        if _compare_values(low[0], upper_bound[0]) <= 0 and _compare_values(high[0], upper_bound[0]) >= 0:
+            if (low[1] or upper_bound[1]) or _compare_values(upper_bound[0], low[0]) > 0:
+                return (lower_bound, high), True
+            return merged_range, False
+        # new range is a subset of merged range: leave both range and success unchanged
+        if _compare_values(low[0], lower_bound[0]) <= 0 and _compare_values(high[0], upper_bound[0]) >= 0:
+            return merged_range, None
+        # new range is a superset of merged range
+        if _compare_values(low[0], lower_bound[0]) >= 0 and _compare_values(high[0], upper_bound[0]) <= 0:
+            return (lower_bound, upper_bound), True
+        # same range (up to a GT/GTE inclusivity difference)
+        if low[0] == lower_bound[0] and high[0] == upper_bound[0]:
+            return (
+                (lower_bound[0], lower_bound[1] or low[1]),
+                (upper_bound[0], upper_bound[1] or high[1]),
+            ), True
+        return merged_range, False
 
-        def extract_value(sql):
-            parsed_sql = sqlglot.parse_one(sql)
-            left = parsed_sql.this
-            right = parsed_sql.expression
-            # column = value
-            if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
-                return right.sql()
-
-            # value = column
-            if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
-                return left.sql()
-
-            # column = column, e.g. join predicate
-            return None
-
-        def extract_name(sql):
-            parsed_sql = sqlglot.parse_one(sql)
-            left = parsed_sql.this
-            right = parsed_sql.expression
-            # column = value
-            if isinstance(left, expressions.Column) and not isinstance(right, expressions.Column):
-                return left.sql()
-
-            # value = column
-            if isinstance(right, expressions.Column) and not isinstance(left, expressions.Column):
-                return right.sql()
-
-            # column = column, e.g. join predicate
-            return None
-
-        def compare_values(left, right):
-            def value(sql):
-                expr = sqlglot.parse_one(sql)
-                if isinstance(expr, expressions.Cast):
-                    expr = expr.this
-                if isinstance(expr, expressions.Literal) and not expr.is_string:
-                    return float(expr.this)
-                if isinstance(expr, expressions.Literal):
-                    return expr.this
-                return sql
-
-            left_value = value(left)
-            right_value = value(right)
-            return (left_value > right_value) - (left_value < right_value)
-
+    @classmethod
+    def _merge_ranges(cls, where_sets) -> tuple:
+        """Fold every per-query range into one. Returns (merged_range, merge_success)."""
         merge_success = True
         merged_range: tuple[tuple | None, tuple | None] = (None, None)
         for where_set in where_sets:
-            if merge_success:
-                if len(where_set) != 2:
-                    merge_success = False
-                lower_bound = None
-                upper_bound = None
-                # simple range merge
-                for entry in where_set:
-                    if entry[1] == "LT":
-                        upper_bound = (extract_value(entry[0]), False)
-                    elif entry[1] == "LTE":
-                        upper_bound = (extract_value(entry[0]), True)
-                    elif entry[1] == "GT":
-                        lower_bound = (extract_value(entry[0]), False)
-                    elif entry[1] == "GTE":
-                        lower_bound = (extract_value(entry[0]), True)
-                    else:
-                        merge_success = False
+            if not merge_success:
+                continue
+            lower_bound, upper_bound, ok = cls._range_bounds(where_set)
+            if not ok:
+                merge_success = False
+            if not (lower_bound and upper_bound):
+                merge_success = False
+                continue
 
-                if lower_bound and upper_bound:
-                    if merged_range[0] == None and merged_range[1] == None:
-                        merged_range = (lower_bound, upper_bound)
-                    elif merged_range[0] == None or merged_range[1] == None:
-                        pass
-                    else:
-                        # attach to upper end, new upper bound
-                        if (
-                            compare_values(merged_range[1][0], lower_bound[0]) >= 0
-                            and compare_values(merged_range[0][0], lower_bound[0]) <= 0
-                        ):
-                            if (merged_range[1][1] or lower_bound[1]) or (
-                                compare_values(lower_bound[0], merged_range[1][0]) < 0
-                            ):
-                                merged_range = (merged_range[0], upper_bound)
-                                merge_success = True
-                            else:
-                                merge_success = False
-                        # attach to lower end, new lower bound
-                        elif (
-                            compare_values(merged_range[0][0], upper_bound[0]) <= 0
-                            and compare_values(merged_range[1][0], upper_bound[0]) >= 0
-                        ):
-                            if (merged_range[0][1] or upper_bound[1]) or (
-                                compare_values(upper_bound[0], merged_range[0][0]) > 0
-                            ):
-                                merged_range = (lower_bound, merged_range[1])
-                                merge_success = True
-                            else:
-                                merge_success = False
-                        # new range is subset of merged range
-                        elif (
-                            compare_values(merged_range[0][0], lower_bound[0]) <= 0
-                            and compare_values(merged_range[1][0], upper_bound[0]) >= 0
-                        ):
-                            pass
+            if merged_range[0] is None and merged_range[1] is None:
+                merged_range = (lower_bound, upper_bound)
+            elif merged_range[0] is None or merged_range[1] is None:
+                pass
+            else:
+                merged_range, result = cls._combine_ranges(merged_range, lower_bound, upper_bound)
+                if result is not None:
+                    merge_success = result
+        return merged_range, merge_success
 
-                        # new range is superset of merged range
-                        elif (
-                            compare_values(merged_range[0][0], lower_bound[0]) >= 0
-                            and compare_values(merged_range[1][0], upper_bound[0]) <= 0
-                        ):
-                            merged_range = (lower_bound, upper_bound)
-                            pass
-                            merge_success = True
-                        # same ranges (account for GT/GTE difference)
-                        elif merged_range[0][0] == lower_bound[0] and merged_range[1][0] == upper_bound[0]:
-                            merged_range = (
-                                (lower_bound[0], lower_bound[1] or merged_range[0][1]),
-                                (upper_bound[0], upper_bound[1] or merged_range[1][1]),
-                            )
-                            merge_success = True
-                        else:
-                            merge_success = False
+    @staticmethod
+    def _build_range_where(where_sets, merged_range, common_expr):
+        name = _predicate_name(next(iter(where_sets[0]))[0])
+        lower_expr = (expressions.GTE if merged_range[0][1] else expressions.GT)(
+            this=sqlglot.parse_one(name),
+            expression=sqlglot.parse_one(merged_range[0][0]),
+        )
+        upper_expr = (expressions.LTE if merged_range[1][1] else expressions.LT)(
+            this=sqlglot.parse_one(name),
+            expression=sqlglot.parse_one(merged_range[1][0]),
+        )
+        range_expr = expressions.and_(lower_expr, upper_expr)
+        return expressions.and_(common_expr, range_expr) if common_expr else range_expr
 
-                else:
-                    merge_success = False
+    @staticmethod
+    def _build_or_where(where_sets, common_expr):
+        or_expr = expressions.or_(
+            *[expressions.and_(*(sql for sql, _ in where_set)) for where_set in where_sets if where_set]
+        )
+        return (
+            expressions.and_(common_expr, expressions.Paren(this=or_expr))
+            if common_expr and or_expr
+            else common_expr or or_expr
+        )
+
+    def rewrite_pattern(self, event: PatternEvent) -> str:
+        common_clause_set = {
+            (entry.sql(), entry.__class__.__name__)
+            for entry in self.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this)
+        }
+        where_sets: list[set] = []
+        for record in event.records:
+            where_set = {
+                (entry.sql(), entry.__class__.__name__)
+                for entry in self.flatten_ands(sqlglot.parse_one(record.sql).args["where"].this)
+            }
+            where_sets.append(where_set)
+            common_clause_set.intersection_update(where_set)
+
+        # remove common clauses from each where set
+        for where_set in where_sets:
+            where_set.difference_update(common_clause_set)
+
+        merged_range, merge_success = self._merge_ranges(where_sets)
 
         common_expr = expressions.and_(*(sql for sql, _ in common_clause_set)) if common_clause_set else None
 
@@ -272,29 +288,9 @@ class MSPRewriter(Rewriter):
             merge_success = False
 
         if merge_success:
-            name = extract_name(next(iter(where_sets[0]))[0])
-            lower_expr = (expressions.GTE if merged_range[0][1] else expressions.GT)(
-                this=sqlglot.parse_one(name),
-                expression=sqlglot.parse_one(merged_range[0][0]),
-            )
-
-            upper_expr = (expressions.LTE if merged_range[1][1] else expressions.LT)(
-                this=sqlglot.parse_one(name),
-                expression=sqlglot.parse_one(merged_range[1][0]),
-            )
-            range_expr = expressions.and_(lower_expr, upper_expr)
-            final_where = expressions.and_(common_expr, range_expr) if common_expr else range_expr
+            final_where = self._build_range_where(where_sets, merged_range, common_expr)
         else:
-            # or merge
-            or_expr = expressions.or_(
-                *[expressions.and_(*(sql for sql, _ in where_set)) for where_set in where_sets if where_set]
-            )
-
-            final_where = (
-                expressions.and_(common_expr, expressions.Paren(this=or_expr))
-                if common_expr and or_expr
-                else common_expr or or_expr
-            )
+            final_where = self._build_or_where(where_sets, common_expr)
 
         parsed_first_record = sqlglot.parse_one(event.records[0].sql)
         parsed_first_record.set("where", expressions.Where(this=final_where))
@@ -303,7 +299,7 @@ class MSPRewriter(Rewriter):
 
 
 class Rewriters:
-    rewriters = {"LJ": LTJRewriter(), "MPP": MPPRewriter(), "MSP": MSPRewriter()}
+    rewriters: ClassVar[dict[str, Rewriter]] = {"LJ": LTJRewriter(), "MPP": MPPRewriter(), "MSP": MSPRewriter()}
 
     @staticmethod
     def has_nested_select(query: str) -> bool:
