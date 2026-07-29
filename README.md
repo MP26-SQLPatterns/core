@@ -40,10 +40,11 @@ From the repository root:
 
 ```bash
 uv sync
-uv run python -m core.main
+uv run sql-pattern-detector                 # default workload
+uv run sql-pattern-detector --workload tiny # a specific bundled workload
 ```
 
-The default configuration uses the bundled `tiny` workload (1,500 query-log entries). During the run, the program:
+The `uv run python -m core.main [--workload <name>]` module form is equivalent. During the run, the program:
 
 1. creates an in-memory DuckDB database and generates TPC-H data at the workload's configured scale factor;
 2. detects and rewrites pattern occurrences;
@@ -57,14 +58,16 @@ Detection and benchmarking are interruptible: pressing `Ctrl+C` stops the curren
 
 ## Configuration
 
-The executable currently uses module-level settings in [`core/main.py`](core/main.py):
+The workload and evaluation options can be set on the command line:
 
-```python
-WORKLOAD = "tiny"
-INCLUDE_LOOKALIKES = False
+```bash
+uv run sql-pattern-detector --workload default --include-lookalikes
 ```
 
-Set `WORKLOAD` to `"default"` to run the larger bundled workload. Set `INCLUDE_LOOKALIKES` to `True` if annotated lookalike queries should count as ground-truth pattern instances during evaluation.
+- `--workload <name>` selects a directory under `workloads/` (defaults to the `DEFAULT_WORKLOAD` constant in [`core/main.py`](core/main.py)).
+- `--include-lookalikes` counts annotated lookalike queries as ground-truth pattern instances during evaluation.
+
+The defaults live as module-level constants in `core/main.py`, so running with no arguments keeps the previous behaviour.
 
 Runs should be started from the repository root because the dashboard and reports are written relative to the working tree.
 
