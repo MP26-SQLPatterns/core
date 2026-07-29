@@ -53,6 +53,8 @@ The default configuration uses the bundled `tiny` workload (1,500 query-log entr
 
 The full bundled workload contains about 60,000 entries and takes substantially longer because every detected occurrence is benchmarked multiple times.
 
+Detection and benchmarking are interruptible: pressing `Ctrl+C` stops the current phase early and continues the pipeline with whatever was found so far, so you still get a dashboard and reports for a partial run.
+
 ## Configuration
 
 The executable currently uses module-level settings in [`core/main.py`](core/main.py):
@@ -101,6 +103,10 @@ Additional annotation fields such as `lookalike_for`, `equivalent_query_id`, and
 
 `dashboard.html` summarizes detected pattern families, occurrence lengths and durations, representative query fingerprints, corrected SQL, benchmark speedups, and rewrite-accuracy checks. It is regenerated as detections arrive and finalized after benchmarking.
 
+### Console summary
+
+At the end of a run the console prints a compact per-pattern summary (distinct fingerprint entries, occurrence counts, average lengths) followed by a benchmark footer with the accurate-rewrite count and the geometric-mean speedup.
+
 ### Ground-truth reports
 
 Every run writes `reports/gt_report_run_<timestamp>.json`. The report contains per-pattern and overall precision, recall, and F1, plus detailed detection and ground-truth coverage records.
@@ -111,14 +117,15 @@ Both generated outputs are ignored by Git.
 
 ```text
 core/
-├── main.py                 # end-to-end pipeline
+├── main.py                 # end-to-end pipeline (Ctrl+C-interruptible)
 ├── workload.py             # manifest and JSONL loading
 ├── models.py               # workload and pattern-event models
+├── sql.py                  # shared SQL literal masking / fingerprinting
+├── pattern_storage.py      # fingerprinting and occurrence aggregation
+├── correct.py              # SQL rewriters
+├── check.py                # annotated ground-truth evaluation
 ├── detect/                 # streaming detectors and orchestration
-├── correct/                # SQL rewriters
-├── inform/                 # dashboard, benchmarks, and result checks
-├── check/                  # annotated ground-truth evaluation
-└── pattern_storage/        # fingerprinting and occurrence aggregation
+└── inform/                 # dashboard, console summary, benchmarks, result checks
 schema/                     # TPC-H relationship metadata
 tests/                      # automated tests
 workloads/                  # bundled tiny and default workloads
