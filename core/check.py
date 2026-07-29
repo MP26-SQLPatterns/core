@@ -141,7 +141,7 @@ class CheckerReport:
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-class ClaudeGroundTruthChecker:
+class GroundTruthChecker:
     def __init__(self, workload: Workload, include_lookalikes: bool = False):
         self.workload = workload
         self.include_lookalikes = include_lookalikes
@@ -249,61 +249,14 @@ class ClaudeGroundTruthChecker:
         ]
 
         # --- Per-type aggregation ---
-        per_type: dict[str, PatternTypeStats] = {}
-        for pt in PatternType:
-            if pt not in checked_pattern_types:
-                continue
-            stats = PatternTypeStats(pattern_type=pt.value)
-            # Ground truth totals
-            for gt in self._gt_instances:
-                if gt.pattern_type == pt:
-                    stats.gt_instance_count += 1
-                    stats.gt_entry_count += len(gt.entry_indices)
-            # Precision side
-            for dr in detection_results:
-                if dr.detected_type != pt:
-                    continue
-                detected_size = len(dr.detected_indices)
-                if detected_size:
-                    stats.precision_credit += len(dr.matching_indices) / detected_size
-                if dr.is_true_positive:
-                    stats.true_positives += 1
-                elif dr.is_false_positive:
-                    stats.false_positives += 1
-                else:
-                    stats.partial_detections += 1
-            # Recall side
-            for gr in gt_results:
-                if gr.instance.pattern_type != pt:
-                    continue
-                gt_size = len(gr.instance.entry_indices)
-                if gt_size:
-                    stats.recall_credit += len(gr.detected_indices) / gt_size
-                if gr.is_true_positive:
-                    stats.fully_covered += 1
-                elif gr.is_false_negative:
-                    stats.missed += 1
-                else:
-                    stats.partially_covered += 1
-
-            per_type[pt.value] = stats
+        per_type: dict[str, PatternTypeStats] = {
+            pt.value: self._aggregate_type_stats(pt, detection_results, gt_results)
+            for pt in PatternType
+            if pt in checked_pattern_types
+        }
 
         # --- Overall metrics (micro-average weighted by detections / gt instances) ---
-        total_tp = sum(s.true_positives for s in per_type.values())
-        total_fp = sum(s.false_positives for s in per_type.values())
-        total_partial = sum(s.partial_detections for s in per_type.values())
-        total_precision_credit = sum(s.precision_credit for s in per_type.values())
-        total_recall_credit = sum(s.recall_credit for s in per_type.values())
-
-        prec_denom = total_tp + total_fp + total_partial
-        rec_denom = sum(s.fully_covered + s.partially_covered + s.missed for s in per_type.values())
-        overall_precision = total_precision_credit / prec_denom if prec_denom else None
-        overall_recall = total_recall_credit / rec_denom if rec_denom else None
-        overall_f1 = (
-            2 * overall_precision * overall_recall / (overall_precision + overall_recall)
-            if overall_precision and overall_recall
-            else None
-        )
+        overall_precision, overall_recall, overall_f1 = self._overall_metrics(per_type)
 
         report = CheckerReport(
             run_label=run_label,
@@ -319,6 +272,71 @@ class ClaudeGroundTruthChecker:
         self._print_report(report)
         self._save_report(report, output_dir)
         return report
+
+    def _aggregate_type_stats(
+        self,
+        pt: PatternType,
+        detection_results: list[DetectionMatchResult],
+        gt_results: list[GroundTruthMatchResult],
+    ) -> PatternTypeStats:
+        stats = PatternTypeStats(pattern_type=pt.value)
+        # Ground truth totals
+        for gt in self._gt_instances:
+            if gt.pattern_type == pt:
+                stats.gt_instance_count += 1
+                stats.gt_entry_count += len(gt.entry_indices)
+        self._accumulate_precision(stats, pt, detection_results)
+        self._accumulate_recall(stats, pt, gt_results)
+        return stats
+
+    @staticmethod
+    def _accumulate_precision(stats: PatternTypeStats, pt: PatternType, detection_results) -> None:
+        for dr in detection_results:
+            if dr.detected_type != pt:
+                continue
+            detected_size = len(dr.detected_indices)
+            if detected_size:
+                stats.precision_credit += len(dr.matching_indices) / detected_size
+            if dr.is_true_positive:
+                stats.true_positives += 1
+            elif dr.is_false_positive:
+                stats.false_positives += 1
+            else:
+                stats.partial_detections += 1
+
+    @staticmethod
+    def _accumulate_recall(stats: PatternTypeStats, pt: PatternType, gt_results) -> None:
+        for gr in gt_results:
+            if gr.instance.pattern_type != pt:
+                continue
+            gt_size = len(gr.instance.entry_indices)
+            if gt_size:
+                stats.recall_credit += len(gr.detected_indices) / gt_size
+            if gr.is_true_positive:
+                stats.fully_covered += 1
+            elif gr.is_false_negative:
+                stats.missed += 1
+            else:
+                stats.partially_covered += 1
+
+    @staticmethod
+    def _overall_metrics(per_type: dict[str, PatternTypeStats]) -> tuple[float | None, float | None, float | None]:
+        total_tp = sum(s.true_positives for s in per_type.values())
+        total_fp = sum(s.false_positives for s in per_type.values())
+        total_partial = sum(s.partial_detections for s in per_type.values())
+        total_precision_credit = sum(s.precision_credit for s in per_type.values())
+        total_recall_credit = sum(s.recall_credit for s in per_type.values())
+
+        prec_denom = total_tp + total_fp + total_partial
+        rec_denom = sum(s.fully_covered + s.partially_covered + s.missed for s in per_type.values())
+        overall_precision = total_precision_credit / prec_denom if prec_denom else None
+        overall_recall = total_recall_credit / rec_denom if rec_denom else None
+        overall_f1 = (
+            2 * overall_precision * overall_recall / (overall_precision + overall_recall)
+            if overall_precision and overall_recall
+            else None
+        )
+        return overall_precision, overall_recall, overall_f1
 
     # ── Console report ────────────────────────────────────────────────────────
 
@@ -398,7 +416,15 @@ class ClaudeGroundTruthChecker:
             f"F1 {self._fmt_pct(report.overall_f1)}"
         )
 
-        # ── Partial / problematic detections ─────────────────────────────────
+        self._log_problem_details(report, sep)
+
+        logger.debug("")
+        logger.info(thick)
+
+    @staticmethod
+    def _log_problem_details(report: CheckerReport, sep: str) -> None:
+        """Debug-level breakdown of the detections and ground-truth instances
+        that were only partially matched or missed entirely."""
         partial_detections = [dr for dr in report.detection_results if dr.is_partial]
         fp_detections = [dr for dr in report.detection_results if dr.is_false_positive]
 
@@ -427,7 +453,6 @@ class ClaudeGroundTruthChecker:
                     f"{'…' if len(dr.detected_indices) > 8 else ''}"
                 )
 
-        # ── Missed / partially covered ground truth instances ─────────────────
         partial_gt = [gr for gr in report.gt_results if gr.is_partial]
         missed_gt = [gr for gr in report.gt_results if gr.is_false_negative]
 
@@ -453,9 +478,6 @@ class ClaudeGroundTruthChecker:
                 inst = gr.instance
                 logger.debug(f"  [{inst.pattern_type}]  burst={inst.burst_id}  entries={len(inst.entry_indices)}")
 
-        logger.debug("")
-        logger.info(thick)
-
     # ── JSON persistence ──────────────────────────────────────────────────────
 
     def _save_report(self, report: CheckerReport, output_dir: str) -> None:
@@ -464,7 +486,7 @@ class ClaudeGroundTruthChecker:
         # Use a timestamp-based filename so every run produces its own file
         ts_compact = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
         filename = f"gt_report_{safe_label}_{ts_compact}.json"
-        path = Path(__file__).parent.parent.parent / "reports" / filename
+        path = Path(__file__).parent.parent / "reports" / filename
 
         def _serialise(obj):
             if isinstance(obj, PatternType):
