@@ -3,7 +3,7 @@ from abc import ABC
 from abc import abstractmethod
 
 from core.models import PatternEvent
-from core.pattern_storage.pattern_storage import PatternStorage
+from core.pattern_storage import PatternStorage
 
 logger = logging.getLogger("informer")
 
@@ -13,5 +13,10 @@ class Informer(ABC):
         self.storage = storage
 
     @abstractmethod
-    def inform(self, event: list[PatternEvent], final: bool = False):
+    def inform(
+        self,
+        events: list[PatternEvent] | None = None,
+        final: bool = False,
+        benchmarks: dict[int, dict] | None = None,
+    ):
         raise NotImplementedError

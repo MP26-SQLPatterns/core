@@ -7,15 +7,16 @@ import webbrowser
 from collections import defaultdict
 from pathlib import Path
 
-import sqlparse  # usefull for formatting the corrected query nicely
+import sqlparse
 
 from core.inform.informer import Informer
 from core.models import PatternEndEvent
 from core.models import PatternEvent
 from core.models import PatternType
-from core.pattern_storage.pattern_storage import _LITERAL_RE
-from core.pattern_storage.pattern_storage import PatternStorage
-from core.pattern_storage.pattern_storage import StorageEntry
+from core.pattern_storage import PatternStorage
+from core.pattern_storage import StorageEntry
+from core.utils import LITERAL_RE
+from core.utils import geometric_mean
 
 logger = logging.getLogger("informer")
 
@@ -29,16 +30,16 @@ class DashboardModel:
     def __init__(
         self,
         storage: PatternStorage,
-        events: list[PatternEndEvent],
         benchmarks: dict[int, dict] | None = None,
     ):
         self.storage = storage
-        self._events = events
         self._benchmarks = benchmarks or {}
 
+        # Events live on their StorageEntry now; the model just reads them back.
         self.events_by_type = defaultdict(list)
-        for e in events:
-            self.events_by_type[e.type].append(e)
+        for pattern_type, entries in storage.items():
+            for entry in entries:
+                self.events_by_type[pattern_type].extend(entry.events)
 
     # -----------------------------
     # High-level stats (from storage)
@@ -47,7 +48,7 @@ class DashboardModel:
         instance_counts = {}
         line_counts = {}
 
-        for pattern_type, entries in self.storage._store.items():
+        for pattern_type, entries in self.storage.items():
             name = pattern_type.name
 
             instance_counts[name] = sum(e.pattern_occurences for e in entries)
@@ -79,10 +80,6 @@ class DashboardModel:
             "durations": durations,
         }
 
-    @staticmethod
-    def _geomean(values: list[float]) -> float:
-        return math.exp(sum(math.log(v) for v in values) / len(values))
-
     def benchmark_stats(self) -> tuple[dict, float | None, dict]:
         event_type_by_id = {id(e): t.name for t, events in self.events_by_type.items() for e in events}
 
@@ -107,11 +104,10 @@ class DashboardModel:
             else:
                 accuracy_counts[pattern_type]["unknown"] += 1
 
-        # geometric mean: speedups are ratios, so averaging must happen in log space
-        avg_speedup = {t: self._geomean(v) for t, v in speedups.items() if v}
+        avg_speedup = {t: geometric_mean(v) for t, v in speedups.items() if v}
         # overall pooled over all events, so every rewrite counts once regardless of type
         all_speedups = [s for v in speedups.values() for s in v]
-        overall_speedup = self._geomean(all_speedups) if all_speedups else None
+        overall_speedup = geometric_mean(all_speedups) if all_speedups else None
         return avg_speedup, overall_speedup, dict(accuracy_counts)
 
     # -----------------------------
@@ -121,7 +117,7 @@ class DashboardModel:
         return self.storage.get(pattern_type)
 
     def types(self):
-        return self.storage._store.keys()
+        return self.storage.types()
 
     def bursts(self, pattern_type):
         return self.events_by_type[pattern_type]
@@ -208,10 +204,7 @@ class DashboardInformer(Informer):
         self.output_path = Path(output_path)
         self.auto_open = auto_open
         self._opened = False
-        self._events: list[PatternEndEvent] = []
-        self._events_by_type: dict = defaultdict(list)
         self._benchmarks: dict[int, dict] = {}
-        self._concrete_events_by_entry: dict[int, list] = defaultdict(list)
         self._rendered_variant_cache: dict[int, str] = {}
 
         # -----------------------------
@@ -220,28 +213,25 @@ class DashboardInformer(Informer):
 
     def inform(
         self,
-        events: list[PatternEvent],
+        events: list[PatternEvent] | None = None,
         final: bool = False,
         benchmarks: dict[int, dict] | None = None,
     ):
-        new = [e for e in events if isinstance(e, PatternEndEvent)]
+        """Render the dashboard from the (already populated) PatternStorage.
 
+        Ingestion into storage is owned by the pipeline, not the informer, so
+        this only reads. The dashboard is rendered once, when finalised, since
+        it is not shown to the user until then.
+        """
         if benchmarks:
             self._benchmarks.update(benchmarks)
 
-        if new:
-            for e in new:
-                entry = self.storage.record(e)
-                self._events.append(e)
-                self._events_by_type[e.type].append(e)
-                self._concrete_events_by_entry[id(entry)].append(e)
-
-        if not new and not benchmarks and not final:
+        if not final:
             return
 
         self._write_dashboard()
 
-        if final and self.auto_open and not self._opened:
+        if self.auto_open and not self._opened:
             webbrowser.open(self.output_path.resolve().as_uri())
             self._opened = True
 
@@ -249,7 +239,7 @@ class DashboardInformer(Informer):
     # Build pipeline
     # -----------------------------
     def _write_dashboard(self):
-        model = DashboardModel(self.storage, self._events, self._benchmarks)
+        model = DashboardModel(self.storage, self._benchmarks)
         html = self._render(model)
         self.output_path.write_text(html, encoding="utf-8")
 
@@ -304,7 +294,7 @@ class DashboardInformer(Informer):
         entry: StorageEntry,
         pattern_id: int,
         pattern_type: PatternType,
-        concrete_events: list = None,
+        concrete_events: list | None = None,
     ) -> str:
         concrete_events = concrete_events or []
 
@@ -329,7 +319,9 @@ class DashboardInformer(Informer):
         return f"""
         <div class="card">
             <h3>Pattern {pattern_type.value}{pattern_id}</h3>
-            <p><b>Occurrences:</b> {entry.pattern_occurences} &emsp; <b>Avg length:</b> {entry.average_pattern_length:.2f} &emsp; <b>Variants:</b> {len(concrete_events)}</p>
+            <p><b>Occurrences:</b> {entry.pattern_occurences} &emsp;
+            <b>Avg length:</b> {entry.average_pattern_length:.2f} &emsp;
+            <b>Variants:</b> {len(concrete_events)}</p>
             <p><b>Representative queries:</b></p>
             <pre>{self._format_queries_placeholder(entry.representative)}</pre>
             {concrete_section}
@@ -349,7 +341,7 @@ class DashboardInformer(Informer):
         escaped_sql = first_sql.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
         literal_match = None
-        for m in _LITERAL_RE.finditer(escaped_sql):
+        for m in LITERAL_RE.finditer(escaped_sql):
             literal = m.group(0)
             if len(literal) == 1 and literal.isdigit():
                 continue
@@ -377,21 +369,15 @@ class DashboardInformer(Informer):
             key=lambda e: e.pattern_occurences * e.average_pattern_length,
             reverse=True,
         )
-        events_for_type = self._events_by_type.get(pattern_type, [])
         entry_cards = "".join(
-            self._render_entry(
-                e,
-                idx + 1,
-                pattern_type,
-                self._concrete_events_by_entry.get(id(e), []),
-            )
-            for idx, e in enumerate(sorted_entries)
+            self._render_entry(e, idx + 1, pattern_type, e.events) for idx, e in enumerate(sorted_entries)
         )
 
         return f"""
         <details class="pattern-section">
             <summary class="pattern-summary">
-                {pattern_type.name} ({sum(e.pattern_occurences for e in entries)} Patterns, {sum(e.total_number_of_queries for e in entries)} Queries in total)
+                {pattern_type.name} ({sum(e.pattern_occurences for e in entries)} Patterns,
+                {sum(e.total_number_of_queries for e in entries)} Queries in total)
             </summary>
             <section class="pattern-content">
                 {entry_cards}
@@ -417,7 +403,7 @@ class DashboardInformer(Informer):
 
     def _highlight_literals(self, sql: str) -> str:
         """Highlight exactly the substrings mask_sql() would replace; uses the same regex"""
-        return _LITERAL_RE.sub(lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql)
+        return LITERAL_RE.sub(lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql)
 
     def _escape_html(self, s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -458,12 +444,12 @@ class DashboardInformer(Informer):
             else:
                 corrected_html += (
                     "<div class='benchmark-info benchmark-missing'>"
-                    "<span class='corrected-placeholder'>TODO: benchmark data not available</span>"
+                    "<span class='corrected-placeholder'>No benchmark data available.</span>"
                     "</div>"
                 )
         else:
             corrected_html = (
-                "<pre><span class='corrected-placeholder'>TODO: place the corrected query here</span></pre>"
+                "<pre><span class='corrected-placeholder'>No automatic rewrite available for this pattern.</span></pre>"
             )
 
         return f"""
@@ -531,9 +517,9 @@ class DashboardInformer(Informer):
         unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
         def to_pct(values, totals):
-            return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals)]
+            return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals, strict=False)]
 
-        accuracy_totals = [sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values)]
+        accuracy_totals = [sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values, strict=False)]
         accurate_pct = to_pct(accurate_values, accuracy_totals)
         inaccurate_pct = to_pct(inaccurate_values, accuracy_totals)
         unknown_pct = to_pct(unknown_values, accuracy_totals)
