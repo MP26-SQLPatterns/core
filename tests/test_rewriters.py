@@ -1,10 +1,10 @@
 import sqlglot
 
+from core.correct.result_count_checker import ResultCountChecker
 from core.correct.rewriter import LTJRewriter
 from core.correct.rewriter import MPPRewriter
 from core.correct.rewriter import MSPRewriter
 from core.correct.rewriter import Rewriters
-from core.inform.result_count_checker import ResultCountChecker
 from core.models import LogRecord
 from core.models import PatternEndEvent
 from core.models import PatternType
