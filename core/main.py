@@ -127,7 +127,13 @@ def main():
     }
 
     pattern_storage = PatternStorage(match_n=3)
-    informers = [DashboardInformer(storage=pattern_storage), StdOutInformer(storage=pattern_storage)]
+    # Write the dashboard to the project root, not the current working directory,
+    # so it lands in the same place as reports/ regardless of where it is launched.
+    dashboard_path = Path(__file__).parent.parent / "dashboard.html"
+    informers = [
+        DashboardInformer(storage=pattern_storage, output_path=dashboard_path),
+        StdOutInformer(storage=pattern_storage),
+    ]
 
     all_events = detect(orchestrator, workload)
 
