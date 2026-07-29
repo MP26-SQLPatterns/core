@@ -1,4 +1,3 @@
-import re
 from abc import abstractmethod
 from collections import OrderedDict
 from collections import defaultdict
@@ -9,75 +8,8 @@ from core.models import LogRecord
 from core.models import PatternEndEvent
 from core.models import PatternEvent
 from core.models import PatternStartEvent
-
-#### REGEX ####
-
-CLAUSE_BOUNDARY = (
-    r"\bWHERE\b|\bGROUP\s*BY\b|\bHAVING\b|\bORDER\s*BY\b|\bLIMIT\b|\bOFFSET\b|\bUNION\b|\bEXCEPT\b|\bINTERSECT\b"
-)
-
-SELECT_REGEX = re.compile(
-    r"\bSELECT\b\s*(?:DISTINCT\s+)?(?P<select>.*?)(?=\bFROM\b)",
-    flags=re.IGNORECASE | re.DOTALL,
-) # TODO/Remark: This assumes simple SQL structure. Queries with a nested structure like this "SELECT ... (SELECT ...) ... FROM" are not represented
-
-FROM_REGEX = re.compile(
-    r"\bFROM\b\s*(?P<from>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
-    flags=re.IGNORECASE | re.DOTALL,
-)
-
-WHERE_REGEX = re.compile(
-    r"\bWHERE\b\s+(?P<where>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
-    flags=re.IGNORECASE | re.DOTALL,
-)
-
-GROUP_BY_REGEX = re.compile(
-    r"\bGROUP\s*BY\b\s+(?P<group_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
-    flags=re.IGNORECASE | re.DOTALL,
-)
-
-HAVING_REGEX = re.compile(
-    r"\bHAVING\b\s+(?P<having>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
-    flags=re.IGNORECASE | re.DOTALL,
-)
-
-ORDER_BY_REGEX = re.compile(
-    r"\bORDER\s*BY\b\s+(?P<order_by>.*?)(?=" + CLAUSE_BOUNDARY + r"|\Z)",
-    flags=re.IGNORECASE | re.DOTALL,
-)
-
-CLAUSE_CONFIG = {
-    "SELECT": {
-        "regex": SELECT_REGEX,
-        "group": "select",
-        "split": r"\s*,\s*",
-    },
-    "FROM": {
-        "regex": FROM_REGEX,
-        "group": None,
-        "split": r"\s*,\s*",
-    },
-    "WHERE": {
-        "regex": WHERE_REGEX,
-        "group": 1,
-        "split": r"\b(?:AND|OR)\b",
-    },
-    "GROUP BY": {
-        "regex": GROUP_BY_REGEX,
-        "group": 1,
-        "split": r"\s*,\s*",
-    },
-    "HAVING": {
-        "regex": HAVING_REGEX,
-        "group": 1,
-        "split": r"\b(?:AND|OR)\b",
-    },
-    "ORDER BY": {
-        "regex": ORDER_BY_REGEX,
-        "group": 1,
-        "split": r"\s*,\s*",
-    },
-}
+from core.utils import CLAUSE_CONFIG
+from core.utils import extract_clause_set
 
 
 class Bucket:
@@ -195,9 +127,22 @@ class SimpleDetector(Detector):
     # ------------------------------------------------------------------
 
     def handle_query(self, log_record: LogRecord) -> list[PatternEvent]:
-        events = []
-        matched_key = None
+        events: list[PatternEvent] = []
+        self._evict_buckets(log_record, events)
 
+        query_hash = self.BUCKET_CLASS.compute_hash(log_record)
+        matched_key = self._find_matching_bucket(log_record, query_hash)
+
+        if matched_key is not None:
+            self._update_existing(matched_key, log_record, events)
+        else:
+            self._create_bucket(log_record)
+
+        return events
+
+    def _evict_buckets(self, log_record: LogRecord, events: list) -> None:
+        """Finalise buckets that have decayed (oldest-first) or that push the
+        detector over its bucket cap."""
         # ------ bucket time decay (iterate oldest-first from the back) ------
         for key in reversed(list(self.buckets)):
             b = self.buckets[key]
@@ -215,59 +160,53 @@ class SimpleDetector(Detector):
             key, b = self.buckets.popitem(last=True)
             self._finalize_bucket(key, b, events)
 
-        # ------ find matching bucket ------
-        query_hash = self.BUCKET_CLASS.compute_hash(log_record)
-        if self.USE_BUCKET_INDICES:
-            for key, b in self._candidate_buckets(query_hash, log_record.user_id):
-                if b.matches(log_record):
-                    matched_key = key
-                    break
-        else:
-            for key, b in self.buckets.items():
-                if b.matches(log_record):
-                    matched_key = key
-                    break
+    def _find_matching_bucket(self, log_record: LogRecord, query_hash: int | None):
+        candidates = (
+            self._candidate_buckets(query_hash, log_record.user_id) if self.USE_BUCKET_INDICES else self.buckets.items()
+        )
+        for key, b in candidates:
+            if b.matches(log_record):
+                return key
+        return None
 
-        # ------ update or create ------
-        if matched_key is not None:
-            bucket = self.buckets[matched_key]
-            bucket.add(log_record)
-            self.buckets.move_to_end(matched_key, last=False)
-            if self.USE_BUCKET_INDICES and bucket.hash is None:
-                new_hash = bucket.compute_hash(log_record)
-                if new_hash is not None:
-                    bucket.hash = new_hash
-                    self._hash_index_bucket(matched_key, bucket)
-            if self.enable_incomplete_knowledge:
-                if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
-                    self.started_buckets.add(bucket.id)
-                    self.on_threshold_reached(bucket)
-                    if bucket.is_complete():
-                        events.append(
-                            PatternStartEvent(
-                                id=bucket.id,
-                                type=self.PATTERN_TYPE,
-                                records=bucket.entries.copy(),
-                            )
+    def _update_existing(self, matched_key, log_record: LogRecord, events: list) -> None:
+        bucket = self.buckets[matched_key]
+        bucket.add(log_record)
+        self.buckets.move_to_end(matched_key, last=False)
+        if self.USE_BUCKET_INDICES and bucket.hash is None:
+            new_hash = bucket.compute_hash(log_record)
+            if new_hash is not None:
+                bucket.hash = new_hash
+                self._hash_index_bucket(matched_key, bucket)
+        if self.enable_incomplete_knowledge:
+            if len(bucket.entries) >= self.SEND_START_EVENT_THRESHOLD and bucket.id not in self.started_buckets:
+                self.started_buckets.add(bucket.id)
+                self.on_threshold_reached(bucket)
+                if bucket.is_complete():
+                    events.append(
+                        PatternStartEvent(
+                            id=bucket.id,
+                            type=self.PATTERN_TYPE,
+                            records=bucket.entries.copy(),
                         )
-        else:
-            bucket = self.BUCKET_CLASS()
-            if bucket.matches(log_record):
-                bucket.add(log_record)
-                bucket.user_id = log_record.user_id
-                key = id(bucket)
-                self.buckets[key] = bucket
-                self.buckets.move_to_end(key, last=False)
-                self._user_index[bucket.user_id].add(key)
-                if self.USE_BUCKET_INDICES:
-                    initial_hash = bucket.compute_hash(log_record)
-                    if initial_hash is not None:
-                        bucket.hash = initial_hash
-                        self._hash_index_bucket(key, bucket)
-            else:
-                evict_clause_cache(log_record)
+                    )
 
-        return events
+    def _create_bucket(self, log_record: LogRecord) -> None:
+        bucket = self.BUCKET_CLASS()
+        if bucket.matches(log_record):
+            bucket.add(log_record)
+            bucket.user_id = log_record.user_id
+            key = id(bucket)
+            self.buckets[key] = bucket
+            self.buckets.move_to_end(key, last=False)
+            self._user_index[bucket.user_id].add(key)
+            if self.USE_BUCKET_INDICES:
+                initial_hash = bucket.compute_hash(log_record)
+                if initial_hash is not None:
+                    bucket.hash = initial_hash
+                    self._hash_index_bucket(key, bucket)
+        else:
+            evict_clause_cache(log_record)
 
     def clean_up(self) -> list[PatternEvent]:
         events = []
@@ -277,27 +216,6 @@ class SimpleDetector(Detector):
 
 
 #### TOOLS ####
-
-
-def normalize(token: str) -> str:
-    return re.sub(r"\s+", " ", token.strip().lower())
-
-
-def extract_clause_set(query: str, clause: str) -> set[str]:
-    """General function to match a query to a regex to extract certain clauses as a set."""
-    config = CLAUSE_CONFIG[clause]
-    match = config["regex"].search(query)
-
-    if not match:
-        return set()
-
-    if config.get("group") is None:
-        content = match.group(0)
-    else:
-        content = match.group(config["group"])
-    parts = re.split(config["split"], content.strip(), flags=re.IGNORECASE)
-    return {part.strip() for part in parts if part.strip()}
-
 
 # ---------------------------------------------------------------------------
 # Per-record clause cache

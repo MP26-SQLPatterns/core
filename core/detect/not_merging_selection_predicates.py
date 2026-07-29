@@ -1,9 +1,9 @@
 import re
 from datetime import datetime
 
-import core.detect.simple_detector.simple_detector as simple_detector
-from core.detect.simple_detector.simple_detector import SimpleDetector
-from core.detect.simple_detector.simple_detector import cached_extract_clause_set
+from core.detect.bucket_detector import Bucket
+from core.detect.bucket_detector import SimpleDetector
+from core.detect.bucket_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
 
@@ -133,7 +133,7 @@ def is_list_subpattern(current_sql: str, base_sql: str):
 # ---------------------------------------------------------------------------
 
 
-class NotMergingSelectionPredicatesBucket(simple_detector.Bucket):
+class NotMergingSelectionPredicatesBucket(Bucket):
     def __init__(self) -> None:
         super().__init__()
 
