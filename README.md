@@ -49,7 +49,7 @@ The `uv run python -m core.main [--workload <name>]` module form is equivalent. 
 1. creates an in-memory DuckDB database and generates TPC-H data at the workload's configured scale factor;
 2. detects and rewrites pattern occurrences;
 3. executes each original sequence and its rewrite repeatedly;
-4. writes `dashboard.html` and opens it in the default browser;
+4. writes `dashboard.html` to the project root and opens it in the default browser;
 5. prints ground-truth metrics and saves a timestamped JSON report under `reports/`.
 
 The full bundled workload contains about 60,000 entries and takes substantially longer because every detected occurrence is benchmarked multiple times.
@@ -70,7 +70,7 @@ uv run sql-pattern-detector --workload default --include-lookalikes
 
 The defaults live as module-level constants in `core/main.py`, so running with no arguments keeps the previous behaviour.
 
-Runs should be started from the repository root because the dashboard and reports are written relative to the working tree.
+`dashboard.html` and the `reports/` files are always written to the project root, regardless of the working directory the run is launched from.
 
 ## Workloads
 
@@ -105,7 +105,7 @@ Additional annotation fields such as `lookalike_for`, `equivalent_query_id`, and
 
 ### Dashboard
 
-`dashboard.html` summarizes detected pattern families, occurrence lengths and durations, representative query fingerprints, corrected SQL, benchmark speedups, and rewrite-accuracy checks. It is regenerated as detections arrive and finalized after benchmarking.
+`dashboard.html` summarizes detected pattern families, occurrence lengths and durations, representative query fingerprints, corrected SQL, benchmark speedups, and rewrite-accuracy checks. It is written once, after benchmarking completes.
 
 ### Console summary
 
@@ -157,7 +157,7 @@ When adding or changing a detector, add focused tests for both positive matches 
 
 ## Current scope
 
-This is a research prototype, not a general-purpose SQL optimizer. The detectors use a mix of lightweight SQL clause parsing and `sqlglot`, assume the bundled TPC-H schema relationships, and intentionally reject or skip SQL shapes they cannot rewrite safely (including nested-query cases in the shared rewrite path). Workloads and runtime options are selected in code rather than through a command-line interface.
+This is a research prototype, not a general-purpose SQL optimizer. The detectors use a mix of lightweight SQL clause parsing and `sqlglot`, assume the bundled TPC-H schema relationships, and intentionally reject or skip SQL shapes they cannot rewrite safely (including nested-query cases in the shared rewrite path). Workloads and runtime options are selected via CLI flags, with module-level constants as defaults.
 
 ## Examples
 

@@ -39,6 +39,13 @@ def setup_logging(level: int = logging.INFO) -> None:
     )
 
 
+def _non_negative_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0 (0 benchmarks all), got {value}")
+    return parsed
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Detect, rewrite and benchmark inefficient SQL access patterns in a workload."
@@ -56,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--samples-per-pattern",
-        type=int,
+        type=_non_negative_int,
         default=BENCHMARK_SAMPLES_PER_PATTERN,
         help="max occurrences to benchmark per distinct pattern; 0 benchmarks all (default: %(default)s)",
     )
