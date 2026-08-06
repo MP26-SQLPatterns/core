@@ -9,7 +9,6 @@ from core.check import GroundTruthChecker
 from core.correct.benchmarker import QueryBenchmarker
 from core.correct.database import create_tpch_database
 from core.correct.rewriter import Rewriters
-from core.detect.detector import DetectorOrchestrator
 from core.detect.loop_to_join import LoopToJoinDetector
 from core.detect.not_merging_projection_predicates import NotMergingProjectionPredicatesDetector
 from core.detect.not_merging_selection_predicates import NotMergingSelectionPredicatesDetector
@@ -64,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def detect(orchestrator: DetectorOrchestrator, workload) -> list[PatternEvent]:
+def detect(detectors, workload) -> list[PatternEvent]:
     """Stream the workload through the detectors. Ctrl+C stops reading further
     queries but still finalises the patterns found so far."""
     all_events: list[PatternEvent] = []
@@ -77,16 +76,17 @@ def detect(orchestrator: DetectorOrchestrator, workload) -> list[PatternEvent]:
     patterns_found = 0
     try:
         for log_record in detect_bar:
-            for detector_events in orchestrator.handle_query(log_record).values():
-                all_events.extend(detector_events)
-                patterns_found += sum(1 for e in detector_events if isinstance(e, PatternEndEvent))
+            for detector in detectors:
+                events = detector.handle_query(log_record)
+                all_events.extend(events)
+                patterns_found += sum(1 for e in events if isinstance(e, PatternEndEvent))
             detect_bar.set_postfix(found=patterns_found, refresh=False)
     except KeyboardInterrupt:
         logger.warning("Detection interrupted — finalising patterns found so far.")
     finally:
         detect_bar.close()
 
-    for detector in orchestrator.detectors:
+    for detector in detectors:
         all_events.extend(detector.clean_up())
     return all_events
 
@@ -118,12 +118,13 @@ def main():
 
     db_connection = create_tpch_database(workload.manifest.config["data_sf"])
 
-    orchestrator = DetectorOrchestrator()
-    orchestrator.load_detector(LoopToJoinDetector())
-    orchestrator.load_detector(NotMergingSelectionPredicatesDetector())
-    orchestrator.load_detector(NotMergingProjectionPredicatesDetector())
+    detectors = [
+        LoopToJoinDetector(),
+        NotMergingSelectionPredicatesDetector(),
+        NotMergingProjectionPredicatesDetector(),
+    ]
     enabled_pattern_types: set[PatternType] = {
-        detector.PATTERN_TYPE for detector in orchestrator.detectors if detector.PATTERN_TYPE is not None
+        detector.PATTERN_TYPE for detector in detectors if detector.PATTERN_TYPE is not None
     }
 
     pattern_storage = PatternStorage(match_n=3)
@@ -135,7 +136,7 @@ def main():
         StdOutInformer(storage=pattern_storage),
     ]
 
-    all_events = detect(orchestrator, workload)
+    all_events = detect(detectors, workload)
 
     # Only completed patterns are rewritten, benchmarked or reported; the interim
     # PatternStartEvents are internal to the streaming detectors.
