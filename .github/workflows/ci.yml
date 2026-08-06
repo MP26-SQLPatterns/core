@@ -16,6 +16,9 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Install Python
+        run: uv python install  # pins the version from .python-version (aligned with requires-python)
+
       - name: Sync dependencies
         run: uv sync --dev
 
