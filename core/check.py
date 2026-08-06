@@ -1,6 +1,6 @@
 import json
 import logging
-import os
+from collections import Counter
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC
@@ -14,6 +14,19 @@ from core.models import Workload
 from core.models import WorkloadEntry
 
 logger = logging.getLogger("checker")
+
+
+def safe_div(numerator: float, denominator: float) -> float | None:
+    return numerator / denominator if denominator else None
+
+
+def f1_score(precision: float | None, recall: float | None) -> float | None:
+    if precision is None or recall is None:
+        return None
+    if precision + recall == 0:
+        return 0.0
+    return 2 * precision * recall / (precision + recall)
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Result dataclasses
@@ -101,27 +114,42 @@ class PatternTypeStats:
     # Ground truth totals
     gt_instance_count: int = 0
     gt_entry_count: int = 0
+    # Instance / boundary side: each detection should map 1:1 to one gt burst.
+    instance_tp: int = 0  # clean 1:1 (detection ↔ single, uniquely-detected burst)
+    merged_detections: int = 0  # one detection spanning >1 gt burst
+    split_instances: int = 0  # one gt burst covered by >1 detection
+
+    @property
+    def detection_count(self) -> int:
+        return self.true_positives + self.false_positives + self.partial_detections
 
     @property
     def precision(self) -> float | None:
-        denom = self.true_positives + self.false_positives + self.partial_detections
-        if denom == 0:
-            return None
-        return self.precision_credit / denom
+        # Soft precision: mean per-detection purity (fraction of correctly typed indices).
+        return safe_div(self.precision_credit, self.detection_count)
 
     @property
     def recall(self) -> float | None:
-        denom = self.fully_covered + self.partially_covered + self.missed
-        if denom == 0:
-            return None
-        return self.recall_credit / denom
+        # Soft recall: mean per-instance coverage (fraction of gt indices detected).
+        return safe_div(self.recall_credit, self.gt_instance_count)
 
     @property
     def f1(self) -> float | None:
-        p, r = self.precision, self.recall
-        if p is None or r is None or (p + r) == 0:
-            return None
-        return 2 * p * r / (p + r)
+        return f1_score(self.precision, self.recall)
+
+    # Instance-level metrics penalise merging/splitting that the type-level
+    # (soft) metrics above are blind to.
+    @property
+    def instance_precision(self) -> float | None:
+        return safe_div(self.instance_tp, self.detection_count)
+
+    @property
+    def instance_recall(self) -> float | None:
+        return safe_div(self.instance_tp, self.gt_instance_count)
+
+    @property
+    def instance_f1(self) -> float | None:
+        return f1_score(self.instance_precision, self.instance_recall)
 
 
 @dataclass
@@ -132,6 +160,9 @@ class CheckerReport:
     overall_precision: float | None
     overall_recall: float | None
     overall_f1: float | None
+    overall_instance_precision: float | None
+    overall_instance_recall: float | None
+    overall_instance_f1: float | None
     detection_results: list[DetectionMatchResult]
     gt_results: list[GroundTruthMatchResult]
 
@@ -220,15 +251,50 @@ class GroundTruthChecker:
             missed_indices=missed,
         )
 
+    # ── Instance / boundary matching ──────────────────────────────────────────
+
+    def _analyze_instances(self, detections: list[DetectionMatchResult]) -> tuple[int, int, int]:
+        """
+        Boundary check for the detections of a single pattern type.
+
+        Assigns every detection to the gt burst holding the majority of its
+        matching entries, then counts clean 1:1 pairs vs. the two grouping
+        errors the type-level metrics ignore:
+          - merge: one detection spanning >1 gt burst
+          - split: one gt burst covered by >1 detection
+
+        Returns (instance_tp, merged_detections, split_instances).
+        """
+        burst_detections: dict[int | None, list[bool]] = defaultdict(list)  # burst -> is_merged flags
+        merged_detections = 0
+        for dr in detections:
+            if not dr.matching_indices:
+                continue
+            burst_counts = Counter(self.workload.entries[i].burst_id for i in dr.matching_indices)
+            is_merged = len(burst_counts) > 1
+            merged_detections += is_merged
+            dominant_burst = burst_counts.most_common(1)[0][0]
+            burst_detections[dominant_burst].append(is_merged)
+
+        instance_tp = 0
+        split_instances = 0
+        for flags in burst_detections.values():
+            if len(flags) > 1:
+                split_instances += 1
+            elif not flags[0]:  # exactly one detection assigned, and it is not merged
+                instance_tp += 1
+        return instance_tp, merged_detections, split_instances
+
     # ── Public API ────────────────────────────────────────────────────────────
 
     def check(
         self,
         pattern_events: list[PatternEvent],
         run_label: str = "run",
-        output_dir: str = ".",
+        output_dir: str | Path | None = None,
         pattern_types: set[PatternType] | None = None,
     ) -> CheckerReport:
+        self._timestamp = datetime.now(UTC)
         checked_pattern_types = set(PatternType) if pattern_types is None else pattern_types
         end_events = [e for e in pattern_events if isinstance(e, PatternEndEvent) and e.type in checked_pattern_types]
 
@@ -256,15 +322,18 @@ class GroundTruthChecker:
         }
 
         # --- Overall metrics (micro-average weighted by detections / gt instances) ---
-        overall_precision, overall_recall, overall_f1 = self._overall_metrics(per_type)
+        overall = self._overall_metrics(per_type)
 
         report = CheckerReport(
             run_label=run_label,
-            timestamp=datetime.now(UTC).isoformat(),
+            timestamp=self._timestamp.isoformat(),
             per_type=per_type,
-            overall_precision=overall_precision,
-            overall_recall=overall_recall,
-            overall_f1=overall_f1,
+            overall_precision=overall[0],
+            overall_recall=overall[1],
+            overall_f1=overall[2],
+            overall_instance_precision=overall[3],
+            overall_instance_recall=overall[4],
+            overall_instance_f1=overall[5],
             detection_results=detection_results,
             gt_results=gt_results,
         )
@@ -287,6 +356,9 @@ class GroundTruthChecker:
                 stats.gt_entry_count += len(gt.entry_indices)
         self._accumulate_precision(stats, pt, detection_results)
         self._accumulate_recall(stats, pt, gt_results)
+        stats.instance_tp, stats.merged_detections, stats.split_instances = self._analyze_instances(
+            [dr for dr in detection_results if dr.detected_type == pt]
+        )
         return stats
 
     @staticmethod
@@ -320,23 +392,25 @@ class GroundTruthChecker:
                 stats.partially_covered += 1
 
     @staticmethod
-    def _overall_metrics(per_type: dict[str, PatternTypeStats]) -> tuple[float | None, float | None, float | None]:
-        total_tp = sum(s.true_positives for s in per_type.values())
-        total_fp = sum(s.false_positives for s in per_type.values())
-        total_partial = sum(s.partial_detections for s in per_type.values())
-        total_precision_credit = sum(s.precision_credit for s in per_type.values())
-        total_recall_credit = sum(s.recall_credit for s in per_type.values())
+    def _overall_metrics(per_type: dict[str, PatternTypeStats]) -> tuple[float | None, ...]:
+        total_detections = sum(s.detection_count for s in per_type.values())
+        total_gt_instances = sum(s.gt_instance_count for s in per_type.values())
 
-        prec_denom = total_tp + total_fp + total_partial
-        rec_denom = sum(s.fully_covered + s.partially_covered + s.missed for s in per_type.values())
-        overall_precision = total_precision_credit / prec_denom if prec_denom else None
-        overall_recall = total_recall_credit / rec_denom if rec_denom else None
-        overall_f1 = (
-            2 * overall_precision * overall_recall / (overall_precision + overall_recall)
-            if overall_precision and overall_recall
-            else None
+        precision = safe_div(sum(s.precision_credit for s in per_type.values()), total_detections)
+        recall = safe_div(sum(s.recall_credit for s in per_type.values()), total_gt_instances)
+
+        total_instance_tp = sum(s.instance_tp for s in per_type.values())
+        instance_precision = safe_div(total_instance_tp, total_detections)
+        instance_recall = safe_div(total_instance_tp, total_gt_instances)
+
+        return (
+            precision,
+            recall,
+            f1_score(precision, recall),
+            instance_precision,
+            instance_recall,
+            f1_score(instance_precision, instance_recall),
         )
-        return overall_precision, overall_recall, overall_f1
 
     # ── Console report ────────────────────────────────────────────────────────
 
@@ -344,80 +418,67 @@ class GroundTruthChecker:
     def _fmt_pct(value: float | None) -> str:
         return f"{value * 100:.1f}%" if value is not None else "N/A"
 
-    @staticmethod
-    def _bar(value: float | None, width: int = 20) -> str:
-        if value is None:
-            return "[" + " " * width + "]"
-        filled = round(value * width)
-        return "[" + "█" * filled + "░" * (width - filled) + "]"
-
     def _print_report(self, report: CheckerReport) -> None:
-        sep = "─" * 72
-        thick = "═" * 72
+        pct = self._fmt_pct
+        header = (
+            f"  {'TYPE':<7} {'P':>6} {'R':>6} {'F1':>6}  │ "
+            f"{'iP':>6} {'iR':>6} {'iF1':>6}  │ "
+            f"{'GT':>4} {'FP':>3} {'FN':>3} {'Mrg':>4} {'Spl':>4}"
+        )
+        sep = "─" * len(header)
+        thick = "═" * len(header)
+
+        def render(label, p, r, f, ip, ir, if_, gt, fp, fn, mrg, spl) -> None:
+            logger.info(
+                f"  {label:<7} {pct(p):>6} {pct(r):>6} {pct(f):>6}  │ "
+                f"{pct(ip):>6} {pct(ir):>6} {pct(if_):>6}  │ "
+                f"{gt:>4} {fp:>3} {fn:>3} {mrg:>4} {spl:>4}"
+            )
 
         logger.info(thick)
         logger.info(f"  GROUND TRUTH REPORT  │  {report.run_label}  │  {report.timestamp}")
         logger.info(thick)
-
-        # ── Per-type table ────────────────────────────────────────────────────
-        logger.info("")
-        logger.info("  Per-pattern-type summary")
+        logger.info("  type = labeling (P/R/F1)   ·   inst = boundary (iP/iR/iF1, penalises merge/split)")
         logger.info(sep)
-        logger.info(
-            f"  {'TYPE':<6}  {'PREC':>6}  {'REC':>6}  {'F1':>6}  "
-            f"{'TP':>4} {'FP':>4} {'∂Det':>5}  "
-            f"{'Full':>4} {'∂GT':>4} {'Miss':>4}  {'GT Inst':>7}"
-        )
+        logger.info(header)
         logger.info(sep)
 
         for pt in PatternType:
             if pt.value not in report.per_type:
                 continue
             s = report.per_type[pt.value]
-            logger.info(
-                f"  {pt.value:<6}  "
-                f"{self._fmt_pct(s.precision):>6}  "
-                f"{self._fmt_pct(s.recall):>6}  "
-                f"{self._fmt_pct(s.f1):>6}  "
-                f"{s.true_positives:>4} {s.false_positives:>4} {s.partial_detections:>5}  "
-                f"{s.fully_covered:>4} {s.partially_covered:>4} {s.missed:>4}  "
-                f"{s.gt_instance_count:>7}"
+            render(
+                pt.value,
+                s.precision,
+                s.recall,
+                s.f1,
+                s.instance_precision,
+                s.instance_recall,
+                s.instance_f1,
+                s.gt_instance_count,
+                s.false_positives,
+                s.missed,
+                s.merged_detections,
+                s.split_instances,
             )
 
         logger.info(sep)
-        logger.info(
-            f"  {'OVERALL':<6}  "
-            f"{self._fmt_pct(report.overall_precision):>6}  "
-            f"{self._fmt_pct(report.overall_recall):>6}  "
-            f"{self._fmt_pct(report.overall_f1):>6}  "
-            f"{sum(s.true_positives for s in report.per_type.values()):>4} "
-            f"{sum(s.false_positives for s in report.per_type.values()):>4} "
-            f"{sum(s.partial_detections for s in report.per_type.values()):>5}  "
-            f"{sum(s.fully_covered for s in report.per_type.values()):>4} "
-            f"{sum(s.partially_covered for s in report.per_type.values()):>4} "
-            f"{sum(s.missed for s in report.per_type.values()):>4}  "
-            f"{sum(s.gt_instance_count for s in report.per_type.values()):>7}"
-        )
-
-        # ── Visual bars ───────────────────────────────────────────────────────
-        logger.info("")
-        logger.info("  Visual overview")
-        logger.info(sep)
-        for pt in PatternType:
-            if pt.value not in report.per_type:
-                continue
-            s = report.per_type[pt.value]
-            logger.info(
-                f"  {pt.value:<6}  P {self._bar(s.precision)}  R {self._bar(s.recall)}  F1 {self._fmt_pct(s.f1)}"
-            )
-        logger.info(
-            f"  {'TOTAL':<6}  P {self._bar(report.overall_precision)}  "
-            f"R {self._bar(report.overall_recall)}  "
-            f"F1 {self._fmt_pct(report.overall_f1)}"
+        render(
+            "OVERALL",
+            report.overall_precision,
+            report.overall_recall,
+            report.overall_f1,
+            report.overall_instance_precision,
+            report.overall_instance_recall,
+            report.overall_instance_f1,
+            sum(s.gt_instance_count for s in report.per_type.values()),
+            sum(s.false_positives for s in report.per_type.values()),
+            sum(s.missed for s in report.per_type.values()),
+            sum(s.merged_detections for s in report.per_type.values()),
+            sum(s.split_instances for s in report.per_type.values()),
         )
 
         self._log_problem_details(report, sep)
-
         logger.debug("")
         logger.info(thick)
 
@@ -480,13 +541,13 @@ class GroundTruthChecker:
 
     # ── JSON persistence ──────────────────────────────────────────────────────
 
-    def _save_report(self, report: CheckerReport, output_dir: str) -> None:
-        os.makedirs(output_dir, exist_ok=True)
+    def _save_report(self, report: CheckerReport, output_dir: str | Path | None) -> None:
+        reports_dir = Path(output_dir) if output_dir is not None else Path(__file__).parent.parent / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
         safe_label = report.run_label.replace(" ", "_").replace("/", "-")
         # Use a timestamp-based filename so every run produces its own file
-        ts_compact = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        filename = f"gt_report_{safe_label}_{ts_compact}.json"
-        path = Path(__file__).parent.parent / "reports" / filename
+        ts_compact = self._timestamp.strftime("%Y%m%dT%H%M%S")
+        path = reports_dir / f"gt_report_{safe_label}_{ts_compact}.json"
 
         def _serialise(obj):
             if isinstance(obj, PatternType):
@@ -502,6 +563,9 @@ class GroundTruthChecker:
                 "precision": report.overall_precision,
                 "recall": report.overall_recall,
                 "f1": report.overall_f1,
+                "instance_precision": report.overall_instance_precision,
+                "instance_recall": report.overall_instance_recall,
+                "instance_f1": report.overall_instance_f1,
             },
             "per_type": {
                 k: {
@@ -516,6 +580,12 @@ class GroundTruthChecker:
                     "partially_covered_gt": v.partially_covered,
                     "missed_gt": v.missed,
                     "recall_credit": v.recall_credit,
+                    "instance_precision": v.instance_precision,
+                    "instance_recall": v.instance_recall,
+                    "instance_f1": v.instance_f1,
+                    "instance_tp": v.instance_tp,
+                    "merged_detections": v.merged_detections,
+                    "split_instances": v.split_instances,
                     "gt_instance_count": v.gt_instance_count,
                     "gt_entry_count": v.gt_entry_count,
                 }

@@ -72,3 +72,37 @@ def test_check_reports_perfect_scores_for_full_coverage(monkeypatch):
     assert stats.precision == pytest.approx(1.0)
     assert stats.recall == pytest.approx(1.0)
     assert stats.f1 == pytest.approx(1.0)
+
+
+def _check(workload: Workload, events: list[PatternEndEvent], output_dir):
+    return GroundTruthChecker(workload).check(events, output_dir=output_dir, pattern_types={PatternType.LoopToJoin})
+
+
+def test_instance_metrics_flag_a_merged_detection(tmp_path):
+    # two LJ bursts; one detection spans both -> a merge, not a clean instance
+    workload = make_workload([entry(0, "LJ", 1), entry(1, "LJ", 1), entry(2, "LJ", 2), entry(3, "LJ", 2)])
+    stats = _check(workload, [end_event(PatternType.LoopToJoin, [0, 1, 2, 3])], tmp_path).per_type["LJ"]
+
+    assert stats.merged_detections == 1
+    assert stats.split_instances == 0
+    assert stats.instance_tp == 0
+
+
+def test_instance_metrics_flag_a_split_instance(tmp_path):
+    # one LJ burst covered by two detections -> a split
+    workload = make_workload([entry(0, "LJ", 1), entry(1, "LJ", 1), entry(2, "LJ", 1), entry(3, "LJ", 1)])
+    events = [end_event(PatternType.LoopToJoin, [0, 1]), end_event(PatternType.LoopToJoin, [2, 3])]
+    stats = _check(workload, events, tmp_path).per_type["LJ"]
+
+    assert stats.split_instances == 1
+    assert stats.merged_detections == 0
+    assert stats.instance_tp == 0
+
+
+def test_instance_metrics_count_clean_one_to_one(tmp_path):
+    workload = make_workload([entry(0, "LJ", 1), entry(1, "LJ", 1)])
+    stats = _check(workload, [end_event(PatternType.LoopToJoin, [0, 1])], tmp_path).per_type["LJ"]
+
+    assert stats.instance_tp == 1
+    assert stats.instance_precision == pytest.approx(1.0)
+    assert stats.instance_recall == pytest.approx(1.0)
