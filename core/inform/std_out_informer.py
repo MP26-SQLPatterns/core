@@ -72,7 +72,7 @@ class StdOutInformer(Informer):
                 accurate += 1
                 checked += 1
                 original, rewritten = info.get("original"), info.get("rewritten")
-                if original and rewritten and rewritten["mean"] > 0:
+                if original and rewritten and original["mean"] > 0 and rewritten["mean"] > 0:
                     speedups.append(original["mean"] / rewritten["mean"])
             elif info.get("accurate") is False:
                 checked += 1

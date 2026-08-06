@@ -24,7 +24,7 @@ from core.workload import load_workload
 
 logger = logging.getLogger("main")
 
-DEFAULT_WORKLOAD = "default"
+DEFAULT_WORKLOAD = "tiny"
 INCLUDE_LOOKALIKES = False
 # Occurrences of the same pattern share a fingerprint but differ in literals and
 # length; benchmark a representative sample per distinct pattern instead of all.

@@ -94,7 +94,7 @@ class DashboardModel:
             original = info.get("original")
             rewritten = info.get("rewritten")
             accurate = info.get("accurate")
-            if accurate is True and original and rewritten and rewritten["mean"] > 0:
+            if accurate is True and original and rewritten and original["mean"] > 0 and rewritten["mean"] > 0:
                 speedups[pattern_type].append(original["mean"] / rewritten["mean"])
 
             if accurate is True:
