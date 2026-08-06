@@ -121,18 +121,18 @@ Both generated outputs are ignored by Git.
 
 ```text
 core/
-├── main.py                 # end-to-end pipeline (Ctrl+C-interruptible)
+├── main.py                 # end-to-end pipeline and CLI (Ctrl+C-interruptible)
 ├── workload.py             # manifest and JSONL loading
 ├── models.py               # workload and pattern-event models
-├── sql.py                  # shared SQL literal masking / fingerprinting
+├── utils.py                # shared SQL masking, clause extraction, geometric mean
 ├── pattern_storage.py      # fingerprinting and occurrence aggregation
-├── correct.py              # SQL rewriters
 ├── check.py                # annotated ground-truth evaluation
 ├── detect/                 # streaming detectors and orchestration
-└── inform/                 # dashboard, console summary, benchmarks, result checks
-schema/                     # TPC-H relationship metadata
+├── correct/                # SQL rewriting, DuckDB setup, and benchmarking
+└── inform/                 # HTML dashboard and console reporting
+schema/                     # TPC-H schema and relationship metadata
 tests/                      # automated tests
-workloads/                  # bundled tiny and default workloads
+workloads/                  # bundled workloads
 reports/                    # generated JSON evaluation reports
 ```
 
@@ -142,9 +142,9 @@ Install the development dependencies and run the checks with:
 
 ```bash
 uv sync
-uv run pytest -q
-uv run ruff check --no-fix .
-uv run ruff format --check .
+uv run ruff format
+uv run ruff check
+uv run pytest
 ```
 
 To install the repository's Git hooks:
