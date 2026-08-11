@@ -328,9 +328,6 @@ class DashboardInformer(Informer):
         </div>
         """
 
-    def _format_query_sequence(self, records: list) -> str:
-        return "<br>".join(record.sql for record in records)
-
     def _variant_description(self, event: PatternEndEvent) -> str:
         """Find a short description of the variant. Currently based on the literals that were replaced by mask_sql()."""
         if not event.records:
@@ -396,7 +393,7 @@ class DashboardInformer(Informer):
 
         out = []
         for i, query in enumerate(queries):
-            sql = self._highlight_question_marks(query)
+            sql = self._highlight_question_marks(self._escape_html(query))
             out.append(f"<b>-- Query {i} --</b>\n{sql}")
 
         return "\n\n".join(out)
@@ -425,7 +422,8 @@ class DashboardInformer(Informer):
 
     def _format_concrete_query_sequence_uncached(self, event: PatternEndEvent) -> str:
         originals = "\n\n".join(
-            f"<b>-- Query {i} --</b>\n{self._highlight_literals(record.sql)}" for i, record in enumerate(event.records)
+            f"<b>-- Query {i} --</b>\n{self._highlight_literals(self._escape_html(record.sql))}"
+            for i, record in enumerate(event.records)
         )
 
         info = self._benchmarks.get(id(event))
