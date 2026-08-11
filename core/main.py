@@ -1,4 +1,3 @@
-import argparse
 import logging
 import sys
 from pathlib import Path
@@ -6,6 +5,7 @@ from pathlib import Path
 import tqdm
 
 from core.check import GroundTruthChecker
+from core.cli import parse_args
 from core.correct.benchmarker import QueryBenchmarker
 from core.correct.database import create_tpch_database
 from core.correct.rewriter import Rewriters
@@ -23,12 +23,6 @@ from core.workload import load_workload
 
 logger = logging.getLogger("main")
 
-DEFAULT_WORKLOAD = "tiny"
-INCLUDE_LOOKALIKES = False
-# Occurrences of the same pattern share a fingerprint but differ in literals and
-# length; benchmark a representative sample per distinct pattern instead of all.
-BENCHMARK_SAMPLES_PER_PATTERN = 3
-
 
 def setup_logging(level: int = logging.INFO) -> None:
     logging.basicConfig(
@@ -37,37 +31,6 @@ def setup_logging(level: int = logging.INFO) -> None:
         format="%(asctime)s [%(levelname)s] %(filename)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-
-
-def _non_negative_int(value: str) -> int:
-    parsed = int(value)
-    if parsed < 0:
-        raise argparse.ArgumentTypeError(f"must be >= 0 (0 benchmarks all), got {value}")
-    return parsed
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Detect, rewrite and benchmark inefficient SQL access patterns in a workload."
-    )
-    parser.add_argument(
-        "--workload",
-        default=DEFAULT_WORKLOAD,
-        help="workload directory under workloads/ (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--include-lookalikes",
-        action="store_true",
-        default=INCLUDE_LOOKALIKES,
-        help="count annotated lookalike queries as ground-truth instances",
-    )
-    parser.add_argument(
-        "--samples-per-pattern",
-        type=_non_negative_int,
-        default=BENCHMARK_SAMPLES_PER_PATTERN,
-        help="max occurrences to benchmark per distinct pattern; 0 benchmarks all (default: %(default)s)",
-    )
-    return parser.parse_args()
 
 
 def detect(detectors, workload) -> list[PatternEvent]:
