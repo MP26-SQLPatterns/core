@@ -44,7 +44,7 @@ class LoopToJoinBucket(Bucket):
         self.plus_one_found: bool = False
 
     @staticmethod
-    def compute_hash(cls, log_record: LogRecord) -> int | None:
+    def compute_hash(log_record: LogRecord) -> int | None:
         sql = log_record.sql.replace("\n", " ")
         from_tables = extract_clause_set(sql, "FROM")
         if len(from_tables) < 2:

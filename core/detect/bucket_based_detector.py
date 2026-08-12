@@ -32,7 +32,7 @@ class Bucket(ABC):
         self.cached_clauses = {}
 
     @staticmethod
-    def compute_hash(cls, log_record: LogRecord) -> int | None:
+    def compute_hash(log_record: LogRecord) -> int | None:
         return None
 
     def is_complete(self) -> bool:
