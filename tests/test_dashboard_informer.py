@@ -1,5 +1,7 @@
+from core.inform.dashboard_helper import _format_down
+from core.inform.dashboard_helper import render_charts
+from core.inform.dashboard_helper import render_summary_tiles
 from core.inform.dashboard_informer import DashboardInformer
-from core.inform.dashboard_informer import _format_down
 from core.pattern_storage import PatternStorage
 
 
@@ -12,7 +14,7 @@ def test_dashboard_numbers_round_down_to_two_decimal_places():
 def test_dashboard_summary_and_benchmark_use_downward_rounding():
     dashboard = DashboardInformer(PatternStorage(), auto_open=False)
 
-    summary = dashboard._render_summary_tiles(
+    summary = render_summary_tiles(
         {"instance_counts": {}, "line_counts": {}},
         1.239,
         {"MPP": {"accurate": 2, "inaccurate": 1, "unknown": 0}},
@@ -32,9 +34,7 @@ def test_dashboard_summary_and_benchmark_use_downward_rounding():
 
 
 def test_dashboard_chart_values_round_down_to_two_decimal_places():
-    dashboard = DashboardInformer(PatternStorage(), auto_open=False)
-
-    charts = dashboard._render_charts(
+    charts = render_charts(
         {"instance_counts": {}, "line_counts": {}},
         {"lengths": {}, "durations": {}},
         {"MPP": 1.239},

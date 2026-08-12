@@ -31,6 +31,12 @@ BENCHMARK_SAMPLES_PER_PATTERN = 3
 
 
 def setup_logging(level: int = logging.INFO) -> None:
+    # The ground-truth report uses box-drawing characters (│ ═). Windows consoles
+    # default to cp1252, which cannot encode them and would crash the final report;
+    # force UTF-8 (backslashreplace as a last resort for exotic targets).
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+
     logging.basicConfig(
         level=level,
         stream=sys.stdout,
