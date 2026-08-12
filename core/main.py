@@ -23,6 +23,12 @@ from core.workload import load_workload
 
 logger = logging.getLogger("main")
 
+DEFAULT_WORKLOAD = "tiny"
+INCLUDE_LOOKALIKES = False
+# Occurrences of the same pattern share a fingerprint but differ in literals and
+# length; benchmark a representative sample per distinct pattern instead of all.
+BENCHMARK_SAMPLES_PER_PATTERN = 3
+
 
 def setup_logging(level: int = logging.INFO) -> None:
     logging.basicConfig(
@@ -82,7 +88,7 @@ def benchmark(end_events, rewritten, benchmarker) -> dict[int, dict]:
 
 def main():
     setup_logging()
-    args = parse_args()
+    args = parse_args(DEFAULT_WORKLOAD, INCLUDE_LOOKALIKES, BENCHMARK_SAMPLES_PER_PATTERN)
     workload_path = Path(__file__).parent.parent / "workloads" / args.workload
     workload = load_workload(workload_path)
 
