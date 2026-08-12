@@ -2,15 +2,27 @@ from abc import abstractmethod
 
 import sqlglot
 import sqlglot.expressions as expressions
+import sqlglot.optimizer
 
 from core.detect.simple_detector import simple_detector
 from core.models import PatternEvent
 from schema.tpch import relationship_keys
 
 
+class RewrittenQuery(str):
+    def __new__(
+        cls,
+        sql: str,
+        mpp_projection_indices: list[list[int]] | None = None,
+    ):
+        query = super().__new__(cls, sql)
+        query.mpp_projection_indices = mpp_projection_indices
+        return query
+
+
 class Rewriter:
     @abstractmethod
-    def rewrite_pattern(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> expressions.Expr:
         pass
 
 
@@ -44,11 +56,13 @@ class LTJRewriter(Rewriter):
 
         return keys
 
-    def rewrite_pattern(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> expressions.Expr:
         initial_record = event.records[0].sql
         second_record = event.records[1].sql
         parsed_initial_record = sqlglot.parse_one(initial_record)
         parsed_second_record = sqlglot.parse_one(second_record)
+
+        print(repr(parsed_second_record))
 
         join_table_name = self.match_parsed(parsed_initial_record)
         table_name = None
@@ -100,20 +114,34 @@ class LTJRewriter(Rewriter):
         if initial_where is not None:
             transformed = transformed.where(initial_where.this, append=True)
 
-        return transformed.sql()
+        transformed = transformed.group_by(
+            expressions.column(join_on_key, table=join_table_name),
+            append=True,
+        )
+
+        return transformed
 
 
 class MPPRewriter(Rewriter):
-    def rewrite_pattern(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> expressions.Expr:
         final_clause_set = set()
+        original_projection_lists = []
         for record in event.records:
-            final_clause_set = final_clause_set.union(simple_detector.extract_clause_set(record.sql, "SELECT"))
+            projections = simple_detector.extract_clause_list(record.sql, "SELECT")
+            original_projection_lists.append(projections)
+            final_clause_set.update(projections)
+
+        final_clauses = list(final_clause_set)
 
         parsed_first_record = sqlglot.parse_one(event.records[0].sql)
 
-        transformed = parsed_first_record.select(*final_clause_set, append=False, copy=False)
+        transformed = parsed_first_record.select(*final_clauses, append=False, copy=False)
+        transformed.meta["mpp_projection_indices"] = [
+            [final_clauses.index(projection) for projection in projections]
+            for projections in original_projection_lists
+        ]
 
-        return transformed.sql()
+        return transformed
 
 
 class MSPRewriter(Rewriter):
@@ -124,7 +152,7 @@ class MSPRewriter(Rewriter):
 
         return [expr]
 
-    def rewrite_pattern(self, event: PatternEvent) -> str:
+    def rewrite_pattern(self, event: PatternEvent) -> expressions.Expr:
         common_clause_set = set(
             (entry.sql(), entry.__class__.__name__)
             for entry in MSPRewriter.flatten_ands(sqlglot.parse_one(event.records[0].sql).args["where"].this)
@@ -299,7 +327,29 @@ class MSPRewriter(Rewriter):
         parsed_first_record = sqlglot.parse_one(event.records[0].sql)
         parsed_first_record.set("where", expressions.Where(this=final_where))
 
-        return parsed_first_record.sql()
+        group = parsed_first_record.args.get("group")
+        tables = list(parsed_first_record.find_all(expressions.Table))
+        if group is not None and len(tables) == 1:
+            varying_column_names = {
+                sqlglot.parse_one(name).name
+                for where_set in where_sets
+                for sql, _ in where_set
+                if (name := extract_name(sql)) is not None
+            }
+            table_name = tables[0].alias_or_name
+            group.set(
+                "expressions",
+                [
+                    expressions.column(group_expr.name, table=table_name)
+                    if isinstance(group_expr, expressions.Column)
+                    and not group_expr.table
+                    and group_expr.name in varying_column_names
+                    else group_expr
+                    for group_expr in group.expressions
+                ],
+            )
+
+        return parsed_first_record
 
 
 class Rewriters:
@@ -319,7 +369,15 @@ class Rewriters:
             return None
 
         if event.type in self.rewriters:
-            return self.rewriters[event.type].rewrite_pattern(event)
+            rewritten_expr = self.rewriters[event.type].rewrite_pattern(event)
+            try:
+                rewritten_sql = sqlglot.optimizer.optimize(rewritten_expr).sql()
+            except Exception:
+                rewritten_sql = rewritten_expr.sql()
+            return RewrittenQuery(
+                rewritten_sql,
+                rewritten_expr.meta.get("mpp_projection_indices"),
+            )
         return None
 
     def rewrite(self, events: list[PatternEvent]) -> list[str | None]:
