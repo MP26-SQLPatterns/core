@@ -3,13 +3,11 @@ from abc import ABC
 from abc import abstractmethod
 
 from core.models import PatternEvent
-from core.pattern_storage import PatternStorage
 
 logger = logging.getLogger("informer")
 
 
 class Informer(ABC):
-
     @abstractmethod
     def inform(
         self,
