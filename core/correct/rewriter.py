@@ -135,8 +135,7 @@ class MPPRewriter(Rewriter):
 
         transformed = parsed_first_record.select(*final_clauses, append=False, copy=False)
         transformed.meta["mpp_projection_indices"] = [
-            [final_clauses.index(projection) for projection in projections]
-            for projections in original_projection_lists
+            [final_clauses.index(projection) for projection in projections] for projections in original_projection_lists
         ]
 
         return transformed

@@ -21,9 +21,7 @@ class ResultSetChecker:
         if pattern_type == PatternType.LoopToJoin:
             if len(original_results) < 2:
                 return None
-            loop_rows = ResultSetChecker._without_all_null_rows(
-                ResultSetChecker._combined_rows(original_results[1:])
-            )
+            loop_rows = ResultSetChecker._without_all_null_rows(ResultSetChecker._combined_rows(original_results[1:]))
             rewritten_rows = ResultSetChecker._without_all_null_rows(rewritten_results)
             return Counter(loop_rows) == Counter(rewritten_rows)
 
@@ -61,7 +59,7 @@ class ResultSetChecker:
                 projected_rewrite = [tuple(row[index] for index in indices) for row in rewritten_results]
                 if Counter(original_rows) != Counter(projected_rewrite):
                     return False
-        except (TypeError, IndexError):
+        except TypeError, IndexError:
             return None
 
         return True
