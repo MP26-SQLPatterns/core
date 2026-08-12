@@ -5,29 +5,18 @@ Ingests PatternEndEvents, fingerprints SQL, and tracks per-pattern statistics.
 """
 
 import logging
-import re
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 
 from core.models import LogRecord
 from core.models import PatternEvent
 from core.models import PatternType
+from core.utils import mask_sql
 
 logger = logging.getLogger("pattern_storage")
 
-_LITERAL_RE = re.compile(
-    r"'[^']*'"
-    r"|\b0x[0-9a-fA-F]+\b"
-    r"|\b\d+(?:\.\d+)?\b",
-    re.IGNORECASE,
-)
-
-_mask_cache: dict[int, str] = {}  # keyed by id(record) -- oder besser record.idx, falls vorhanden
-
-
-def mask_sql(sql: str) -> str:
-    """Replace all literal values in a SQL string with '?' placeholders."""
-    return _LITERAL_RE.sub("?", sql)
+_mask_cache: dict[int, str] = {}  # keyed by record.idx
 
 
 def mask_sql_cached(record: LogRecord) -> str:
@@ -53,6 +42,7 @@ class StorageEntry:
     representative: list[str]  # masked SQL fingerprints of the first event
     pattern_occurences: int = 0
     total_number_of_queries: int = 0
+    events: list[PatternEvent] = field(default_factory=list)  # concrete occurrences of this entry
 
     @property
     def average_pattern_length(self) -> float:
@@ -63,6 +53,7 @@ class StorageEntry:
         """Accumulate stats from a matching PatternEndEvent."""
         self.pattern_occurences += 1
         self.total_number_of_queries += len(event.records)
+        self.events.append(event)
 
     def matches(self, event: PatternEvent, match_n: int) -> bool:
         """
@@ -70,14 +61,6 @@ class StorageEntry:
         match this entry's representative fingerprints.
         """
         return fingerprints_of(event.records, match_n) == self.representative[:match_n]
-
-    def summary(self) -> dict:
-        return {
-            "pattern_type": str(self.pattern_type),
-            "pattern_occurences": self.pattern_occurences,
-            "average_pattern_length_queries": round(self.average_pattern_length, 2),
-            "representative_fingerprints": self.representative,
-        }
 
     def __repr__(self) -> str:
         return (
@@ -89,14 +72,15 @@ class StorageEntry:
 
 class PatternStorage:
     """
-    Each distinct SQL fingerprint signature produces a separate StorageEntry.
+    Aggregates detected patterns. Occurrences are grouped first by PatternType
+    and then by fingerprint signature (the first `match_n` masked queries), so
+    structurally identical occurrences that differ only in literal values
+    collapse into a single StorageEntry.
 
     Usage:
-        db = PatternLearningDB(match_n=3)
-        db.record(end_event)
-
-        entries = db.get(PatternType.LoopToJoin)   # all entries for this type
-        print(db.summary())
+        storage = PatternStorage(match_n=3)
+        storage.record(end_event)
+        entries = storage.get(PatternType.LoopToJoin)
     """
 
     def __init__(self, match_n: int = 3):
@@ -143,6 +127,14 @@ class PatternStorage:
         """Return all PatternEntries for a given PatternType (empty list if unseen)."""
         return self._store.get(pattern_type, [])
 
+    def types(self):
+        """Return every PatternType that has at least one entry."""
+        return self._store.keys()
+
+    def items(self):
+        """Return (PatternType, entries) pairs for every recorded type."""
+        return self._store.items()
+
     def all_entries(self, sort_by: str = "pattern_occurences") -> list[StorageEntry]:
         """
         Return every PatternEntry across all types, sorted by a field.
@@ -157,58 +149,28 @@ class PatternStorage:
             reverse=(sort_by != "pattern_type"),
         )
 
-    def top(self, n: int = 10) -> list[StorageEntry]:
-        """Return the n most frequently occurring entries across all types."""
-        return self.all_entries(sort_by="pattern_occurences")[:n]
+    def sample_events(self, per_entry: int) -> list[PatternEvent]:
+        """Return a representative subset of recorded events: at most `per_entry`
+        occurrences per distinct pattern entry, spread across occurrence length
+        (shortest, longest, and evenly in between). `per_entry <= 0` returns
+        every recorded event.
+        """
+        sampled: list[PatternEvent] = []
+        for entry in self.all_entries():
+            events = entry.events
+            if per_entry <= 0 or len(events) <= per_entry:
+                sampled.extend(events)
+                continue
 
-    def summary(self) -> dict:
-        """Database-level summary."""
-        all_e = self.all_entries()
-        return {
-            "total_pattern_types": len(self._store),
-            "total_entries": len(all_e),
-            "total_events_recorded": sum(e.pattern_occurences for e in all_e),
-            "entries": [e.summary() for e in all_e],
-        }
+            ordered = sorted(events, key=lambda e: len(e.records))
+            if per_entry == 1:
+                sampled.append(ordered[len(ordered) // 2])  # median length
+                continue
 
-    def print_summary(self) -> None:
-        sep = "─" * 72
-        thick = "═" * 72
-
-        all_entries = self.all_entries()
-        total_events = sum(e.pattern_occurences for e in all_entries)
-
-        logger.info(thick)
-        logger.info(
-            f"  PATTERN LEARNING DB  │  types={len(self._store)}  entries={len(self)}  events={total_events}  match_n={self.match_n}"
-        )
-        logger.info(thick)
-
-        for pattern_type, entries in self._store.items():
-            logger.info("")
-            logger.info(f"  ── {pattern_type}  ({len(entries)} distinct entr{'y' if len(entries) == 1 else 'ies'})")
-            logger.info(sep)
-            logger.info(f"  {'#':<4}  {'OCC':>5}  {'AVG LEN':>7}  REPRESENTATIVE FINGERPRINTS")
-            logger.info(sep)
-
-            for idx, entry in enumerate(sorted(entries, key=lambda e: e.pattern_occurences, reverse=True)):
-                # First line: index, stats, and first fingerprint
-                first_fp = entry.representative[0] if entry.representative else "(none)"
-                logger.info(
-                    f"  {idx:<4}  {entry.pattern_occurences:>5}  {entry.average_pattern_length:>7.1f}  {first_fp}"
-                )
-                # Remaining fingerprints indented
-                for fp in entry.representative[1:]:
-                    logger.info(f"  {'':4}  {'':5}  {'':7}  {fp}")
-
-        logger.info("")
-        logger.info(sep)
-        logger.info(
-            f"  {'TOTAL':<20}  entries={len(self):>4}  events={total_events:>6}  avg_occ={total_events / len(self):.1f}"
-            if len(self)
-            else "  entries=   0"
-        )
-        logger.info(thick)
+            step = (len(ordered) - 1) / (per_entry - 1)
+            picked = sorted({round(i * step) for i in range(per_entry)})
+            sampled.extend(ordered[i] for i in picked)
+        return sampled
 
     def __len__(self) -> int:
         """Total number of PatternEntries across all types."""
@@ -218,4 +180,4 @@ class PatternStorage:
         return pattern_type in self._store
 
     def __repr__(self) -> str:
-        return f"PatternLearningDB(types={len(self._store)}, entries={len(self)}, match_n={self.match_n})"
+        return f"PatternStorage(types={len(self._store)}, entries={len(self)}, match_n={self.match_n})"

@@ -40,31 +40,37 @@ From the repository root:
 
 ```bash
 uv sync
-uv run python -m core.main
+uv run sql-pattern-detector                 # default workload
+uv run sql-pattern-detector --workload tiny # a specific bundled workload
 ```
 
-The default configuration uses the bundled `tiny` workload (1,500 query-log entries). During the run, the program:
+The `uv run python -m core.main [--workload <name>]` module form is equivalent. During the run, the program:
 
 1. creates an in-memory DuckDB database and generates TPC-H data at the workload's configured scale factor;
 2. detects and rewrites pattern occurrences;
 3. executes each original sequence and its rewrite repeatedly;
-4. writes `dashboard.html` and opens it in the default browser;
+4. writes `dashboard.html` to the project root and opens it in the default browser;
 5. prints ground-truth metrics and saves a timestamped JSON report under `reports/`.
 
 The full bundled workload contains about 60,000 entries and takes substantially longer because every detected occurrence is benchmarked multiple times.
 
+Detection and benchmarking are interruptible: pressing `Ctrl+C` stops the current phase early and continues the pipeline with whatever was found so far, so you still get a dashboard and reports for a partial run.
+
 ## Configuration
 
-The executable currently uses module-level settings in [`core/main.py`](core/main.py):
+The workload and evaluation options can be set on the command line:
 
-```python
-WORKLOAD = "tiny"
-INCLUDE_LOOKALIKES = False
+```bash
+uv run sql-pattern-detector --workload default --include-lookalikes
 ```
 
-Set `WORKLOAD` to `"default"` to run the larger bundled workload. Set `INCLUDE_LOOKALIKES` to `True` if annotated lookalike queries should count as ground-truth pattern instances during evaluation.
+- `--workload <name>` selects a directory under `workloads/` (defaults to the `DEFAULT_WORKLOAD` constant in [`core/main.py`](core/main.py)).
+- `--include-lookalikes` counts annotated lookalike queries as ground-truth pattern instances during evaluation.
+- `--samples-per-pattern <n>` benchmarks at most `n` occurrences per distinct pattern (spread across occurrence length) instead of every occurrence; `0` benchmarks all. Detection and ground-truth evaluation always cover every occurrence — only benchmarking is sampled.
 
-Runs should be started from the repository root because the dashboard and reports are written relative to the working tree.
+The defaults live as module-level constants in `core/main.py`, so running with no arguments keeps the previous behaviour.
+
+`dashboard.html` and the `reports/` files are always written to the project root, regardless of the working directory the run is launched from.
 
 ## Workloads
 
@@ -99,7 +105,11 @@ Additional annotation fields such as `lookalike_for`, `equivalent_query_id`, and
 
 ### Dashboard
 
-`dashboard.html` summarizes detected pattern families, occurrence lengths and durations, representative query fingerprints, corrected SQL, benchmark speedups, and rewrite-accuracy checks. It is regenerated as detections arrive and finalized after benchmarking.
+`dashboard.html` summarizes detected pattern families, occurrence lengths and durations, representative query fingerprints, corrected SQL, benchmark speedups, and rewrite-accuracy checks. It is written once, after benchmarking completes.
+
+### Console summary
+
+At the end of a run the console prints a compact per-pattern summary (distinct fingerprint entries, occurrence counts, average lengths) followed by a benchmark footer with the accurate-rewrite count and the geometric-mean speedup.
 
 ### Ground-truth reports
 
@@ -111,17 +121,18 @@ Both generated outputs are ignored by Git.
 
 ```text
 core/
-├── main.py                 # end-to-end pipeline
+├── main.py                 # end-to-end pipeline and CLI (Ctrl+C-interruptible)
 ├── workload.py             # manifest and JSONL loading
 ├── models.py               # workload and pattern-event models
+├── utils.py                # shared SQL masking, clause extraction, geometric mean
+├── pattern_storage.py      # fingerprinting and occurrence aggregation
+├── check.py                # annotated ground-truth evaluation
 ├── detect/                 # streaming detectors and orchestration
-├── correct/                # SQL rewriters
-├── inform/                 # dashboard, benchmarks, and result checks
-├── check/                  # annotated ground-truth evaluation
-└── pattern_storage/        # fingerprinting and occurrence aggregation
-schema/                     # TPC-H relationship metadata
+├── correct/                # SQL rewriting, DuckDB setup, and benchmarking
+└── inform/                 # HTML dashboard and console reporting
+schema/                     # TPC-H schema and relationship metadata
 tests/                      # automated tests
-workloads/                  # bundled tiny and default workloads
+workloads/                  # bundled workloads
 reports/                    # generated JSON evaluation reports
 ```
 
@@ -131,9 +142,9 @@ Install the development dependencies and run the checks with:
 
 ```bash
 uv sync
-uv run pytest -q
-uv run ruff check --no-fix .
-uv run ruff format --check .
+uv run ruff format
+uv run ruff check
+uv run pytest
 ```
 
 To install the repository's Git hooks:
@@ -146,7 +157,7 @@ When adding or changing a detector, add focused tests for both positive matches 
 
 ## Current scope
 
-This is a research prototype, not a general-purpose SQL optimizer. The detectors use a mix of lightweight SQL clause parsing and `sqlglot`, assume the bundled TPC-H schema relationships, and intentionally reject or skip SQL shapes they cannot rewrite safely (including nested-query cases in the shared rewrite path). Workloads and runtime options are selected in code rather than through a command-line interface.
+This is a research prototype, not a general-purpose SQL optimizer. The detectors use a mix of lightweight SQL clause parsing and `sqlglot`, assume the bundled TPC-H schema relationships, and intentionally reject or skip SQL shapes they cannot rewrite safely (including nested-query cases in the shared rewrite path). Workloads and runtime options are selected via CLI flags, with module-level constants as defaults.
 
 ## Examples
 

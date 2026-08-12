@@ -1,10 +1,12 @@
 import re
 from collections import deque
 
-import core.detect.simple_detector.simple_detector as simple_detector
-from core.detect.simple_detector.simple_detector import SimpleDetector
+from core.detect.bucket_based_detector import Bucket
+from core.detect.bucket_based_detector import BucketBasedDetector
+from core.detect.bucket_based_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
+from core.utils import extract_clause_set
 from schema.tpch import RELATIONSHIPS
 
 RELATIONSHIP_SET = {(r.source, r.target) for r in RELATIONSHIPS} | {(r.target, r.source) for r in RELATIONSHIPS}
@@ -27,24 +29,24 @@ def _query_static_signature(record: LogRecord) -> str:
     """Return a normalised, masked string that is identical for all 'n' queries in a LoopToJoin pattern instance."""
     sql = record.sql.replace("\n", " ")
 
-    select_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "SELECT")))
-    from_part = " | ".join(sorted(simple_detector.extract_clause_set(sql, "FROM")))
+    select_part = " | ".join(sorted(extract_clause_set(sql, "SELECT")))
+    from_part = " | ".join(sorted(extract_clause_set(sql, "FROM")))
 
-    raw_where = simple_detector.extract_clause_set(sql, "WHERE")
+    raw_where = extract_clause_set(sql, "WHERE")
     masked_where = " | ".join(sorted(_mask_varying_predicate(p) for p in raw_where))
 
     return f"SELECT:{select_part}::FROM:{from_part}::WHERE:{masked_where}"
 
 
-class LoopToJoinBucket(simple_detector.Bucket):
+class LoopToJoinBucket(Bucket):
     def __init__(self) -> None:
         super().__init__()
         self.plus_one_found: bool = False
 
-    @classmethod
-    def compute_hash(cls, log_record: LogRecord) -> int | None:
+    @staticmethod
+    def compute_hash(log_record: LogRecord) -> int | None:
         sql = log_record.sql.replace("\n", " ")
-        from_tables = simple_detector.extract_clause_set(sql, "FROM")
+        from_tables = extract_clause_set(sql, "FROM")
         if len(from_tables) < 2:
             return None
         return hash(_query_static_signature(log_record))
@@ -57,18 +59,19 @@ class LoopToJoinBucket(simple_detector.Bucket):
     # Schema-level matching
     # ------------------------------------------------------------------
 
-    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
+    @staticmethod
+    def schema_match(plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
         tableB_FK is a foreign key for tableA_PK"""
 
-        plus_one_query_select = simple_detector.extract_clause_set(plus_one_query, "SELECT")
+        plus_one_query_select = extract_clause_set(plus_one_query, "SELECT")
 
         if not plus_one_query_select:
             return False
 
-        first_loop_query_candidate_where = simple_detector.extract_clause_set(first_loop_query_candidate, "WHERE")
+        first_loop_query_candidate_where = extract_clause_set(first_loop_query_candidate, "WHERE")
         if not first_loop_query_candidate_where:
             return False
         else:
@@ -95,24 +98,23 @@ class LoopToJoinBucket(simple_detector.Bucket):
         if not self.entries:
             return True
 
-        # reject single-table queries (+1 queries) — they join the bucket later, when there are already some loop entries in the bucket
+        # reject single-table queries (+1 queries) — they join the bucket later,
+        # once there are already some loop entries in the bucket
         sql = query.sql.replace("\n", " ")
-        if len(simple_detector.extract_clause_set(sql, "FROM")) < 2:
+        if len(extract_clause_set(sql, "FROM")) < 2:
             return False
 
         base = self.entries[-1]
 
-        if simple_detector.cached_extract_clause_set(query, "SELECT") != simple_detector.cached_extract_clause_set(
-            base, "SELECT"
-        ):
+        if cached_extract_clause_set(query, "SELECT") != cached_extract_clause_set(base, "SELECT"):
             return False
 
         # queries must have the same number of selection predicates in the WHERE clause
-        sel_current = simple_detector.cached_extract_clause_set(query, "WHERE")
-        sel_base = simple_detector.cached_extract_clause_set(base, "WHERE")
+        sel_current = cached_extract_clause_set(query, "WHERE")
+        sel_base = cached_extract_clause_set(base, "WHERE")
         if len(sel_current) == len(sel_base):
             differences = sel_current.symmetric_difference(sel_base)
-            # there must be exactly one predicate that is different, therefore there are two elements that are not in both
+            # exactly one predicate differs, so two elements are not shared by both sets
             if len(differences) == 2:
                 parts = [
                     re.split(r"\s*(>=|<=|!=|<>|=|>|<)\s*", d, maxsplit=1, flags=re.IGNORECASE) for d in differences
@@ -125,7 +127,7 @@ class LoopToJoinBucket(simple_detector.Bucket):
         return False
 
 
-class LoopToJoinDetector(SimpleDetector):
+class LoopToJoinDetector(BucketBasedDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 7
@@ -164,7 +166,8 @@ class LoopToJoinDetector(SimpleDetector):
                 bucket.plus_one_found = True
                 return
 
-        # no matching +1 query found; SimpleDetector will discard this bucket instead of emitting it
+        # no matching +1 query found; BucketBasedDetector will discard this bucket instead of emitting it
 
-    def schema_match_records(self, plus_one, first_n):
+    @staticmethod
+    def schema_match_records(plus_one, first_n):
         return LoopToJoinBucket().schema_match(plus_one.sql.replace("\n", " "), first_n.sql.replace("\n", " "))
