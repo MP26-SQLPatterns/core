@@ -86,8 +86,8 @@ class DashboardModel:
         speedups = defaultdict(list)
         accuracy_counts = defaultdict(lambda: {"accurate": 0, "inaccurate": 0, "unknown": 0})
 
-        for eid, info in self._benchmarks.items():
-            pattern_type = event_type_by_id.get(eid)
+        for event_id, info in self._benchmarks.items():
+            pattern_type = event_type_by_id.get(event_id)
             if pattern_type is None:
                 continue
 
@@ -97,7 +97,7 @@ class DashboardModel:
             if accurate is True and original and rewritten and original["mean"] > 0 and rewritten["mean"] > 0:
                 speedups[pattern_type].append(original["mean"] / rewritten["mean"])
 
-            if accurate is True:
+            if accurate:
                 accuracy_counts[pattern_type]["accurate"] += 1
             elif accurate is False:
                 accuracy_counts[pattern_type]["inaccurate"] += 1
@@ -254,7 +254,8 @@ class DashboardInformer(Informer):
             sections=self._render_sections(model),
         )
 
-    def _render_summary_tiles(self, stats: dict, overall_speedup: float | None, accuracy_counts: dict) -> str:
+    @staticmethod
+    def _render_summary_tiles(stats: dict, overall_speedup: float | None, accuracy_counts: dict) -> str:
         total_instances = sum(stats["instance_counts"].values())
         total_queries = sum(stats["line_counts"].values())
 
@@ -385,7 +386,8 @@ class DashboardInformer(Informer):
     # -----------------------------
     # Query formatting
     # -----------------------------
-    def _highlight_question_marks(self, sql: str) -> str:
+    @staticmethod
+    def _highlight_question_marks(sql: str) -> str:
         return sql.replace("?", "<span class='question-mark'>?</span>")
 
     def _format_queries_placeholder(self, repr: list[str]) -> str:
@@ -398,11 +400,13 @@ class DashboardInformer(Informer):
 
         return "\n\n".join(out)
 
-    def _highlight_literals(self, sql: str) -> str:
+    @staticmethod
+    def _highlight_literals(sql: str) -> str:
         """Highlight exactly the substrings mask_sql() would replace; uses the same regex"""
         return LITERAL_RE.sub(lambda m: f"<span class='question-mark'>{m.group(0)}</span>", sql)
 
-    def _escape_html(self, s: str) -> str:
+    @staticmethod
+    def _escape_html(s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     @staticmethod
@@ -488,7 +492,8 @@ class DashboardInformer(Informer):
     # -----------------------------
     # Charts
     # -----------------------------
-    def _render_charts(self, stats: dict, dists: dict, avg_speedup: dict, accuracy_counts: dict) -> str:
+    @staticmethod
+    def _render_charts(stats: dict, dists: dict, avg_speedup: dict, accuracy_counts: dict) -> str:
         length_bins = defaultdict(lambda: defaultdict(int))
         duration_bins = defaultdict(lambda: defaultdict(int))
 
@@ -514,8 +519,8 @@ class DashboardInformer(Informer):
         inaccurate_values = [accuracy_counts[t]["inaccurate"] for t in accuracy_labels]
         unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
-        def to_pct(values, totals):
-            return [round(v / t * 100, 1) if t else 0 for v, t in zip(values, totals, strict=False)]
+        def to_pct(_values, _totals):
+            return [round(v / t * 100, 1) if t else 0 for v, t in zip(_values, _totals, strict=False)]
 
         accuracy_totals = [sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values, strict=False)]
         accurate_pct = to_pct(accurate_values, accuracy_totals)
