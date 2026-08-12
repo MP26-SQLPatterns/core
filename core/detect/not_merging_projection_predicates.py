@@ -1,8 +1,8 @@
 """Not merging projection predicates: queries that differ only in their SELECT
 arguments but are otherwise identical."""
 
-from core.detect.bucket_detector import Bucket
-from core.detect.bucket_detector import SimpleDetector
+from core.detect.bucket_based_detector import Bucket
+from core.detect.bucket_based_detector import BucketBasedDetector
 from core.models import LogRecord
 from core.models import PatternType
 from core.utils import extract_clause_set
@@ -26,7 +26,7 @@ class NotMergingProjectionPredicatesBucket(Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    @classmethod
+    @staticmethod
     def compute_hash(self, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record"""
         sql = log_record.sql.replace("\n", " ")
@@ -62,7 +62,7 @@ class NotMergingProjectionPredicatesBucket(Bucket):
         return False
 
 
-class NotMergingProjectionPredicatesDetector(SimpleDetector):
+class NotMergingProjectionPredicatesDetector(BucketBasedDetector):
     BUCKET_CLASS = NotMergingProjectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingProjectionPredicates
     MINIMUM_PATTERN_LEN = 3

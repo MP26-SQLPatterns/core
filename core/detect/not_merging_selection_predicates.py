@@ -1,9 +1,9 @@
 import re
 from datetime import datetime
 
-from core.detect.bucket_detector import Bucket
-from core.detect.bucket_detector import SimpleDetector
-from core.detect.bucket_detector import cached_extract_clause_set
+from core.detect.bucket_based_detector import Bucket
+from core.detect.bucket_based_detector import BucketBasedDetector
+from core.detect.bucket_based_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
 
@@ -137,7 +137,7 @@ class NotMergingSelectionPredicatesBucket(Bucket):
     def __init__(self) -> None:
         super().__init__()
 
-    @classmethod
+    @staticmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         """Return a hash for the static part of log_record"""
         return hash(_query_static_signature(log_record))
@@ -182,7 +182,7 @@ class NotMergingSelectionPredicatesBucket(Bucket):
         return False
 
 
-class NotMergingSelectionPredicatesDetector(SimpleDetector):
+class NotMergingSelectionPredicatesDetector(BucketBasedDetector):
     BUCKET_CLASS = NotMergingSelectionPredicatesBucket
     PATTERN_TYPE = PatternType.NotMergingSelectionPredicates
     MINIMUM_PATTERN_LEN = 2

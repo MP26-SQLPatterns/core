@@ -2,7 +2,7 @@ import itertools
 
 import pytest
 
-import core.detect.bucket_detector as bucket_detector
+import core.detect.bucket_based_detector as bucket_detector
 from core.detect.loop_to_join import LoopToJoinBucket
 from core.detect.loop_to_join import LoopToJoinDetector
 from core.detect.not_merging_projection_predicates import NotMergingProjectionPredicatesDetector

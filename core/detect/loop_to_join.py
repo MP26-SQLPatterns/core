@@ -1,9 +1,9 @@
 import re
 from collections import deque
 
-from core.detect.bucket_detector import Bucket
-from core.detect.bucket_detector import SimpleDetector
-from core.detect.bucket_detector import cached_extract_clause_set
+from core.detect.bucket_based_detector import Bucket
+from core.detect.bucket_based_detector import BucketBasedDetector
+from core.detect.bucket_based_detector import cached_extract_clause_set
 from core.models import LogRecord
 from core.models import PatternType
 from core.utils import extract_clause_set
@@ -43,7 +43,7 @@ class LoopToJoinBucket(Bucket):
         super().__init__()
         self.plus_one_found: bool = False
 
-    @classmethod
+    @staticmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         sql = log_record.sql.replace("\n", " ")
         from_tables = extract_clause_set(sql, "FROM")
@@ -59,7 +59,8 @@ class LoopToJoinBucket(Bucket):
     # Schema-level matching
     # ------------------------------------------------------------------
 
-    def schema_match(self, plus_one_query: str, first_loop_query_candidate: str) -> bool:
+    @staticmethod
+    def schema_match(plus_one_query: str, first_loop_query_candidate: str) -> bool:
         """Check for key/foreign key relationships that look like this:
         plus_one_query: SELECT tableA_PK ... FROM tableA ...
         first_loop_query_candidate: SELECT ... FROM tableB, ... WHERE tableB_FK = ??
@@ -126,7 +127,7 @@ class LoopToJoinBucket(Bucket):
         return False
 
 
-class LoopToJoinDetector(SimpleDetector):
+class LoopToJoinDetector(BucketBasedDetector):
     BUCKET_CLASS = LoopToJoinBucket
     PATTERN_TYPE = PatternType.LoopToJoin
     MINIMUM_PATTERN_LEN = 7
@@ -165,7 +166,8 @@ class LoopToJoinDetector(SimpleDetector):
                 bucket.plus_one_found = True
                 return
 
-        # no matching +1 query found; SimpleDetector will discard this bucket instead of emitting it
+        # no matching +1 query found; BucketBasedDetector will discard this bucket instead of emitting it
 
-    def schema_match_records(self, plus_one, first_n):
+    @staticmethod
+    def schema_match_records(plus_one, first_n):
         return LoopToJoinBucket().schema_match(plus_one.sql.replace("\n", " "), first_n.sql.replace("\n", " "))

@@ -9,8 +9,6 @@ logger = logging.getLogger("informer")
 
 
 class Informer(ABC):
-    def __init__(self, storage: PatternStorage):
-        self.storage = storage
 
     @abstractmethod
     def inform(

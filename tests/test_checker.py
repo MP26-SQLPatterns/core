@@ -47,6 +47,28 @@ def test_build_ground_truth_groups_by_pattern_and_burst():
     assert gt[0].entry_indices == [0, 1, 2]
 
 
+def test_build_ground_truth_does_not_collapse_null_bursts():
+    # entries sharing a pattern but missing burst_id must stay separate instances,
+    # not merge into one under a shared None key.
+    workload = make_workload([entry(0, "LJ", None), entry(1, "LJ", None)])
+    gt = GroundTruthChecker(workload)._gt_instances
+    assert len(gt) == 2
+    assert all(inst.burst_id is None for inst in gt)
+
+
+def test_analyze_instances_null_bursts_not_reported_as_split():
+    # two separate detections, each on a null-burst instance, must not collapse
+    # under a shared None key and look like one burst split across detections.
+    workload = make_workload([entry(0, "LJ", None), entry(1, "LJ", None)])
+    checker = GroundTruthChecker(workload)
+    detections = [
+        checker._match_detection(end_event(PatternType.LoopToJoin, [0])),
+        checker._match_detection(end_event(PatternType.LoopToJoin, [1])),
+    ]
+    instance_tp, merged, split = checker._analyze_instances(detections)
+    assert (instance_tp, merged, split) == (2, 0, 0)
+
+
 def test_match_detection_true_positive():
     result = GroundTruthChecker(lj_workload())._match_detection(end_event(PatternType.LoopToJoin, [0, 1, 2]))
     assert result.is_true_positive

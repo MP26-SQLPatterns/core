@@ -38,7 +38,7 @@ class GroundTruthInstance:
     """One expected pattern occurrence reconstructed from the annotated workload."""
 
     pattern_type: PatternType
-    burst_id: int
+    burst_id: int | None
     entry_indices: list[int]
 
 
@@ -191,21 +191,23 @@ class GroundTruthChecker:
         Group annotated entries by (pattern_type, burst_id).
         Lookalikes can optionally be treated as instances of the pattern they imitate.
         """
-        groups: dict[tuple[PatternType, int], list[int]] = defaultdict(list)
+        groups: dict[tuple[PatternType, object], list[int]] = defaultdict(list)
         for entry in self.workload.entries:
             pattern = self._effective_pattern(entry)
             if pattern is None:
                 continue
-            key = (pattern, entry.burst_id)
-            groups[key].append(entry.idx)
+            # burst_id is optional; entries without one must not collapse into a
+            # single instance, so key each on its own idx instead of a shared None.
+            burst_key = entry.burst_id if entry.burst_id is not None else ("_no_burst", entry.idx)
+            groups[(pattern, burst_key)].append(entry.idx)
 
         return [
             GroundTruthInstance(
                 pattern_type=pattern_type,
-                burst_id=burst_id,
+                burst_id=burst_key if isinstance(burst_key, int) else None,
                 entry_indices=sorted(indices),
             )
-            for (pattern_type, burst_id), indices in groups.items()
+            for (pattern_type, burst_key), indices in groups.items()
         ]
 
     # ── Core matching ─────────────────────────────────────────────────────────
@@ -265,12 +267,19 @@ class GroundTruthChecker:
 
         Returns (instance_tp, merged_detections, split_instances).
         """
-        burst_detections: dict[int | None, list[bool]] = defaultdict(list)  # burst -> is_merged flags
+        burst_detections: dict[object, list[bool]] = defaultdict(list)  # burst -> is_merged flags
         merged_detections = 0
-        for dr in detections:
+        for det_idx, dr in enumerate(detections):
             if not dr.matching_indices:
                 continue
-            burst_counts = Counter(self.workload.entries[i].burst_id for i in dr.matching_indices)
+            # burst_id is optional; bucket entries without one under a key unique to
+            # this detection so they neither look merged (within it) nor split (across).
+            burst_counts = Counter(
+                self.workload.entries[i].burst_id
+                if self.workload.entries[i].burst_id is not None
+                else ("_no_burst", det_idx)
+                for i in dr.matching_indices
+            )
             is_merged = len(burst_counts) > 1
             merged_detections += is_merged
             dominant_burst = burst_counts.most_common(1)[0][0]

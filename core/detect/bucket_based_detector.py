@@ -1,4 +1,4 @@
-from abc import abstractmethod
+from abc import abstractmethod, ABC
 from collections import OrderedDict
 from collections import defaultdict
 from uuid import uuid4
@@ -12,7 +12,7 @@ from core.utils import CLAUSE_CONFIG
 from core.utils import extract_clause_set
 
 
-class Bucket:
+class Bucket(ABC):
     def __init__(self, id=None) -> None:
         self.entries: list[LogRecord] = []
         self.last_updated = None
@@ -30,7 +30,7 @@ class Bucket:
         self.last_updated = record.timestamp
         self.cached_clauses = {}
 
-    @classmethod
+    @staticmethod
     def compute_hash(cls, log_record: LogRecord) -> int | None:
         return None
 
@@ -43,7 +43,7 @@ class Bucket:
         return True
 
 
-class SimpleDetector(Detector):
+class BucketBasedDetector(Detector):
     def __init__(self, enable_incomplete_knowledge=True):
         super().__init__()
         self.pattern_candidates: dict[str, list[LogRecord]] = defaultdict(list[LogRecord])
@@ -101,18 +101,18 @@ class SimpleDetector(Detector):
                 if key in candidate_keys:
                     yield key, self.buckets[key]
 
-    def _finalize_bucket(self, key: int, b: Bucket, events: list) -> None:
+    def _finalize_bucket(self, key: int, bucket: Bucket, events: list) -> None:
         """Emit a PatternEndEvent for a bucket if it meets the minimum length
         AND passes its completeness check, then clean up indices and cache.
         """
-        if len(b.entries) >= self.MINIMUM_PATTERN_LEN:
-            if not b.is_complete():
-                self.on_threshold_reached(b)
-            if b.is_complete():
-                events.append(PatternEndEvent(id=b.id, type=self.PATTERN_TYPE, records=b.entries))
-        self.started_buckets.discard(b.id)
-        self._remove_bucket_from_index(key, b)
-        for record in b.entries:
+        if len(bucket.entries) >= self.MINIMUM_PATTERN_LEN:
+            if not bucket.is_complete():
+                self.on_threshold_reached(bucket)
+            if bucket.is_complete():
+                events.append(PatternEndEvent(id=bucket.id, type=self.PATTERN_TYPE, records=bucket.entries))
+        self.started_buckets.discard(bucket.id)
+        self._remove_bucket_from_index(key, bucket)
+        for record in bucket.entries:
             evict_clause_cache(record)
 
     def on_threshold_reached(self, bucket: Bucket) -> None:
