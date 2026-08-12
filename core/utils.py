@@ -66,20 +66,25 @@ CLAUSE_CONFIG = {
 }
 
 
-def extract_clause_set(query: str, clause: str) -> set[str]:
-    """Match a query against a clause regex and return the clause parts as a set."""
+def extract_clause_list(query: str, clause: str) -> list[str]:
+    """Match a query against a clause regex and return the clause parts in order."""
     config = CLAUSE_CONFIG[clause]
     match = config["regex"].search(query)
 
     if not match:
-        return set()
+        return []
 
     if config.get("group") is None:
         content = match.group(0)
     else:
         content = match.group(config["group"])
     parts = re.split(config["split"], content.strip(), flags=re.IGNORECASE)
-    return {part.strip() for part in parts if part.strip()}
+    return [part.strip() for part in parts if part.strip()]
+
+
+def extract_clause_set(query: str, clause: str) -> set[str]:
+    """Match a query against a clause regex and return the clause parts as a set."""
+    return set(extract_clause_list(query, clause))
 
 
 # ── Math ────────────────────────────────────────────────────────────────────

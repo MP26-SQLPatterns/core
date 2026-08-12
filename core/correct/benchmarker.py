@@ -7,7 +7,7 @@ from pathlib import Path
 from duckdb import DuckDBPyConnection
 from duckdb import Error as DuckDBError
 
-from core.correct.result_count_checker import ResultCountChecker
+from core.correct.result_set_checker import ResultSetChecker
 
 logger = logging.getLogger("benchmarker")
 
@@ -18,34 +18,34 @@ class QueryBenchmarker:
 
     def benchmark(self, queries: list[str], as_transaction: bool = False, repetitions: int = 10):
         durations = []
-        n_results = 0
+        results: list[tuple] = []
         for _ in range(repetitions):
             start = time.perf_counter()
-            n_results = (self._run_queries_as_transaction if as_transaction else self._run_queries)(queries)
+            results = (self._run_queries_as_transaction if as_transaction else self._run_queries)(queries)
             durations.append(time.perf_counter() - start)
 
-        return stats.mean(durations), stats.variance(durations), stats.stdev(durations), n_results
+        return stats.mean(durations), stats.variance(durations), stats.stdev(durations), results
 
-    def result_counts(self, queries: list[str]) -> list[int]:
-        return [len(self.conn.sql(q).fetchall()) for q in queries]
+    def result_sets(self, queries: list[str]) -> list[list[tuple]]:
+        return [self.conn.sql(q).fetchall() for q in queries]
 
-    def _run_queries(self, queries: list[str]) -> int:
-        len_sum = 0
+    def _run_queries(self, queries: list[str]) -> list[tuple]:
+        results: list[tuple] = []
         for q in queries:
-            len_sum += len(self.conn.sql(q).fetchall())
-        return len_sum
+            results.extend(self.conn.sql(q).fetchall())
+        return results
 
-    def _run_queries_as_transaction(self, queries: list[str]) -> int:
-        len_sum = 0
+    def _run_queries_as_transaction(self, queries: list[str]) -> list[tuple]:
+        results: list[tuple] = []
         self.conn.begin()
         try:
             for q in queries:
-                len_sum += len(self.conn.execute(q).fetchall())
+                results.extend(self.conn.execute(q).fetchall())
             self.conn.commit()
         except Exception:
             self.conn.rollback()
             raise
-        return len_sum
+        return results
 
     @staticmethod
     def benchmark_event(event, rewritten_event, benchmarker) -> dict:
@@ -60,13 +60,13 @@ class QueryBenchmarker:
         }
 
         try:
-            event_result_counts = benchmarker.result_counts(event_sql_list)
+            original_result_sets = benchmarker.result_sets(event_sql_list)
             orig_bench = benchmarker.benchmark(event_sql_list)
             entry["original"] = {
                 "mean": orig_bench[0],
                 "variance": orig_bench[1],
                 "stdev": orig_bench[2],
-                "n_results": orig_bench[3],
+                "n_results": len(orig_bench[3]),
             }
         except DuckDBError as error:
             logger.warning(
@@ -80,12 +80,17 @@ class QueryBenchmarker:
         if rewritten_event is not None:
             try:
                 rewritten_benchmark = benchmarker.benchmark([rewritten_event])
-                accuracy = ResultCountChecker.is_accurate(event, event_result_counts, rewritten_benchmark[3])
+                accuracy = ResultSetChecker.is_accurate(
+                    event.type,
+                    original_result_sets,
+                    rewritten_benchmark[3],
+                    getattr(rewritten_event, "mpp_projection_indices", None),
+                )
                 entry["rewritten"] = {
                     "mean": rewritten_benchmark[0],
                     "variance": rewritten_benchmark[1],
                     "stdev": rewritten_benchmark[2],
-                    "n_results": rewritten_benchmark[3],
+                    "n_results": len(rewritten_benchmark[3]),
                 }
                 entry["accurate"] = accuracy
             except DuckDBError as error:

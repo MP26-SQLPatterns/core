@@ -1,6 +1,5 @@
 import sqlglot
 
-from core.correct.result_count_checker import ResultCountChecker
 from core.correct.rewriter import LTJRewriter
 from core.correct.rewriter import MPPRewriter
 from core.correct.rewriter import MSPRewriter
@@ -83,7 +82,7 @@ def test_ltj_rewriter_replaces_loop_lookup_with_customer_join():
     ]
     event = PatternEndEvent(id="9", type=PatternType.LoopToJoin, records=records)
 
-    rewritten = LTJRewriter().rewrite_pattern(event)
+    rewritten = LTJRewriter().rewrite_pattern(event).sql()
 
     assert "FROM orders, lineitem, customer" in rewritten
     assert "orders.o_custkey = customer.c_custkey" in rewritten
@@ -103,7 +102,7 @@ def test_ltj_rewriter_accepts_initial_lookup_without_where_clause():
         ],
     )
 
-    rewritten = LTJRewriter().rewrite_pattern(event)
+    rewritten = LTJRewriter().rewrite_pattern(event).sql()
 
     assert "FROM orders, lineitem, customer" in rewritten
     assert "orders.o_custkey = customer.c_custkey" in rewritten
@@ -122,7 +121,7 @@ def test_ltj_rewriter_uses_fk_table_when_loop_query_starts_with_another_table():
         ],
     )
 
-    rewritten = LTJRewriter().rewrite_pattern(event)
+    rewritten = LTJRewriter().rewrite_pattern(event).sql()
 
     assert "FROM lineitem, orders, customer" in rewritten
     assert "orders.o_custkey = customer.c_custkey" in rewritten
@@ -149,7 +148,7 @@ GROUP BY l_orderkey, o_orderdate, o_shippriority""",
         ],
     )
 
-    rewritten = LTJRewriter().rewrite_pattern(event)
+    rewritten = LTJRewriter().rewrite_pattern(event).sql()
 
     assert "FROM orders, lineitem, customer" in rewritten
     assert "orders.o_custkey = customer.c_custkey" in rewritten
@@ -169,36 +168,6 @@ def test_rewriters_return_none_for_nested_select_queries():
     assert Rewriters().rewrite([event]) == [None]
 
 
-def test_result_count_accuracy_uses_pattern_specific_constraints():
-    ltj_event = pattern_event(PatternType.LoopToJoin, ["SELECT c_custkey FROM customer", "SELECT * FROM orders"])
-    mpp_event = pattern_event(
-        PatternType.NotMergingProjectionPredicates,
-        ["SELECT c_custkey FROM customer", "SELECT c_name FROM customer"],
-    )
-    msp_event = pattern_event(
-        PatternType.NotMergingSelectionPredicates,
-        ["SELECT * FROM orders WHERE o_orderstatus = 'F'", "SELECT * FROM orders WHERE o_orderstatus = 'O'"],
-    )
-
-    assert ResultCountChecker.expected_rewritten_result_count(ltj_event, [10, 3, 4]) == 7
-    assert ResultCountChecker.expected_rewritten_result_count(mpp_event, [5, 5, 5]) == 5
-    assert ResultCountChecker.expected_rewritten_result_count(msp_event, [2, 3, 4]) == 9
-
-    assert ResultCountChecker.is_accurate(ltj_event, [10, 3, 4], 7)
-    assert ResultCountChecker.is_accurate(mpp_event, [5, 5, 5], 5)
-    assert ResultCountChecker.is_accurate(msp_event, [2, 3, 4], 9)
-
-
-def test_result_count_accuracy_is_unknown_for_mpp_with_mismatched_original_counts():
-    event = pattern_event(
-        PatternType.NotMergingProjectionPredicates,
-        ["SELECT c_custkey FROM customer", "SELECT c_name FROM customer"],
-    )
-
-    assert ResultCountChecker.expected_rewritten_result_count(event, [5, 6]) is None
-    assert ResultCountChecker.is_accurate(event, [5, 6], 5) is None
-
-
 def test_mpp_rewriter_merges_projection_predicates():
     event = pattern_event(
         PatternType.NotMergingProjectionPredicates,
@@ -209,7 +178,7 @@ def test_mpp_rewriter_merges_projection_predicates():
         ],
     )
 
-    rewritten = MPPRewriter().rewrite_pattern(event)
+    rewritten = MPPRewriter().rewrite_pattern(event).sql()
     parsed = sqlglot.parse_one(rewritten)
 
     assert {projection.sql() for projection in parsed.expressions} == {
@@ -246,7 +215,7 @@ def test_msp_rewriter_merges_adjacent_ranges_and_keeps_common_predicate():
         ],
     )
 
-    rewritten = MSPRewriter().rewrite_pattern(event)
+    rewritten = MSPRewriter().rewrite_pattern(event).sql()
 
     assert "o_orderstatus = 'F'" in rewritten
     assert "o_orderdate >= CAST('1994-01-01' AS DATE)" in rewritten
@@ -274,7 +243,7 @@ def test_msp_rewriter_keeps_exclusive_touching_ranges_separate():
         ],
     )
 
-    rewritten = MSPRewriter().rewrite_pattern(event)
+    rewritten = MSPRewriter().rewrite_pattern(event).sql()
 
     assert " OR " in rewritten
     assert "o_orderdate > CAST('1994-01-01' AS DATE)" in rewritten
@@ -292,7 +261,7 @@ def test_msp_rewriter_merges_numeric_ranges_by_numeric_order():
         ],
     )
 
-    rewritten = MSPRewriter().rewrite_pattern(event)
+    rewritten = MSPRewriter().rewrite_pattern(event).sql()
 
     assert "o_totalprice >= 2" in rewritten
     assert "o_totalprice < 20" in rewritten

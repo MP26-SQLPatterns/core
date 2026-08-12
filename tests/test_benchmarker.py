@@ -22,13 +22,14 @@ def event(pattern_type: PatternType, sqls: list[str]) -> PatternEndEvent:
     )
 
 
-def test_result_counts_returns_row_count_per_query(benchmarker):
-    assert benchmarker.result_counts(["SELECT x FROM t WHERE x < 5", "SELECT x FROM t"]) == [5, 10]
+def test_result_sets_returns_rows_per_query(benchmarker):
+    result_sets = benchmarker.result_sets(["SELECT x FROM t WHERE x < 5", "SELECT x FROM t"])
+    assert [len(rows) for rows in result_sets] == [5, 10]
 
 
-def test_benchmark_returns_timing_and_total_row_count(benchmarker):
-    mean, _variance, _stdev, n_results = benchmarker.benchmark(["SELECT x FROM t"], repetitions=3)
-    assert n_results == 10
+def test_benchmark_returns_timing_and_result_rows(benchmarker):
+    mean, _variance, _stdev, results = benchmarker.benchmark(["SELECT x FROM t"], repetitions=3)
+    assert len(results) == 10
     assert mean > 0
 
 

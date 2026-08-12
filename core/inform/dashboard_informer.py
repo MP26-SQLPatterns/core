@@ -5,6 +5,8 @@ import math
 import re
 import webbrowser
 from collections import defaultdict
+from decimal import ROUND_FLOOR
+from decimal import Decimal
 from pathlib import Path
 
 import sqlparse
@@ -19,6 +21,18 @@ from core.utils import LITERAL_RE
 from core.utils import geometric_mean
 
 logger = logging.getLogger("informer")
+
+TWO_DECIMAL_PLACES = Decimal("0.01")
+
+
+def _round_down(value: float) -> float:
+    if not math.isfinite(value):
+        return value
+    return float(Decimal(str(value)).quantize(TWO_DECIMAL_PLACES, rounding=ROUND_FLOOR))
+
+
+def _format_down(value: float) -> str:
+    return f"{_round_down(value):.2f}"
 
 
 # =========================================================
@@ -261,11 +275,11 @@ class DashboardInformer(Informer):
 
         speedup_txt = "&ndash;"
         if overall_speedup is not None:
-            speedup_txt = f"{overall_speedup:.1f}&times;"
+            speedup_txt = f"{_format_down(overall_speedup)}&times;"
 
         accurate = sum(c["accurate"] for c in accuracy_counts.values())
         checked = accurate + sum(c["inaccurate"] for c in accuracy_counts.values())
-        accuracy_txt = f"{accurate / checked * 100:.0f}%" if checked else "&ndash;"
+        accuracy_txt = f"{_format_down(accurate / checked * 100)}%" if checked else "&ndash;"
 
         tiles = [
             ("Pattern instances", str(total_instances)),
@@ -479,12 +493,13 @@ class DashboardInformer(Informer):
         badge = ""
         if accurate is not None:
             badge_class = "accurate" if accurate else "inaccurate"
-            badge_text = "accurate: result count matches" if accurate else "inaccurate: result count mismatch"
+            badge_text = "accurate: result set matches" if accurate else "inaccurate: result set mismatch"
             badge = f'<span class="benchmark-badge {badge_class}">{badge_text}</span>'
 
         return f"""
             <div class="benchmark-info">
-                <span><b>{speedup:.1f}x faster</b> ({orig_ms:.1f} ms &rarr; {new_ms:.1f} ms)</span>
+                <span><b>{_format_down(speedup)}x faster</b>
+                ({_format_down(orig_ms)} ms &rarr; {_format_down(new_ms)} ms)</span>
                 {badge}
             </div>
             """
@@ -512,7 +527,7 @@ class DashboardInformer(Informer):
         line_values = list(stats["line_counts"].values())
 
         speedup_labels = list(avg_speedup.keys())
-        speedup_values = list(avg_speedup.values())
+        speedup_values = [_round_down(value) for value in avg_speedup.values()]
 
         accuracy_labels = list(accuracy_counts.keys())
         accurate_values = [accuracy_counts[t]["accurate"] for t in accuracy_labels]
@@ -520,7 +535,7 @@ class DashboardInformer(Informer):
         unknown_values = [accuracy_counts[t]["unknown"] for t in accuracy_labels]
 
         def to_pct(_values, _totals):
-            return [round(v / t * 100, 1) if t else 0 for v, t in zip(_values, _totals, strict=False)]
+            return [_round_down(v / t * 100) if t else 0 for v, t in zip(_values, _totals, strict=False)]
 
         accuracy_totals = [sum(vals) for vals in zip(accurate_values, inaccurate_values, unknown_values, strict=False)]
         accurate_pct = to_pct(accurate_values, accuracy_totals)
