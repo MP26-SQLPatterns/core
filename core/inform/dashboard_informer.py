@@ -7,6 +7,7 @@ from pathlib import Path
 
 import sqlparse
 
+from core.inform.dashboard_helper import _format_down
 from core.inform.dashboard_helper import html_template
 from core.inform.dashboard_helper import render_charts
 from core.inform.dashboard_helper import render_summary_tiles
@@ -411,12 +412,13 @@ class DashboardInformer(Informer):
         badge = ""
         if accurate is not None:
             badge_class = "accurate" if accurate else "inaccurate"
-            badge_text = "accurate: result count matches" if accurate else "inaccurate: result count mismatch"
+            badge_text = "accurate: result set matches" if accurate else "inaccurate: result set mismatch"
             badge = f'<span class="benchmark-badge {badge_class}">{badge_text}</span>'
 
         return f"""
             <div class="benchmark-info">
-                <span><b>{speedup:.1f}x faster</b> ({orig_ms:.1f} ms &rarr; {new_ms:.1f} ms)</span>
+                <span><b>{_format_down(speedup)}x faster</b>
+                ({_format_down(orig_ms)} ms &rarr; {_format_down(new_ms)} ms)</span>
                 {badge}
             </div>
             """
