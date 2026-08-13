@@ -1,5 +1,19 @@
+import sqlglot
+import sqlglot.expressions as expressions
+
 from core.models import PatternEvent
 from core.models import PatternType
+
+
+def _is_scalar_aggregate(sql: str) -> bool:
+    """True for an aggregate query without GROUP BY, which always returns one row."""
+    try:
+        parsed = sqlglot.parse_one(sql)
+    except Exception:
+        return False
+    if parsed.find(expressions.Group):
+        return False
+    return parsed.find(expressions.AggFunc) is not None
 
 
 class ResultCountChecker:
@@ -15,6 +29,10 @@ class ResultCountChecker:
             return original_counts[0] if all(count == original_counts[0] for count in original_counts) else None
 
         if event.type == PatternType.NotMergingSelectionPredicates:
+            # A scalar aggregate collapses the merged union into a single row, so the
+            # merged query returns 1 row rather than the summed per-slice counts.
+            if _is_scalar_aggregate(event.records[0].sql):
+                return 1
             return sum(original_counts)
 
         return None

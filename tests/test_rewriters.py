@@ -189,6 +189,21 @@ def test_result_count_accuracy_uses_pattern_specific_constraints():
     assert ResultCountChecker.is_accurate(msp_event, [2, 3, 4], 9)
 
 
+def test_result_count_accuracy_for_scalar_aggregate_msp():
+    # aggregate queries collapse to one row; the merged aggregate also returns one row,
+    # so the expected count is 1 rather than the summed per-slice counts.
+    event = pattern_event(
+        PatternType.NotMergingSelectionPredicates,
+        [
+            "SELECT sum(x) FROM t WHERE a >= 0 AND a < 10",
+            "SELECT sum(x) FROM t WHERE a >= 10 AND a < 20",
+        ],
+    )
+
+    assert ResultCountChecker.expected_rewritten_result_count(event, [1, 1]) == 1
+    assert ResultCountChecker.is_accurate(event, [1, 1], 1)
+
+
 def test_result_count_accuracy_is_unknown_for_mpp_with_mismatched_original_counts():
     event = pattern_event(
         PatternType.NotMergingProjectionPredicates,
