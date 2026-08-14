@@ -92,6 +92,16 @@ def benchmark(end_events, rewritten, benchmarker) -> dict[int, dict]:
     return benchmark_map
 
 
+def sample_pure_detections(
+    end_events: list[PatternEndEvent], checker: GroundTruthChecker, samples_per_pattern: int
+) -> tuple[list[PatternEvent], int]:
+    """Sample rewrite candidates after excluding detections that cross burst boundaries."""
+    pure_end_events = [event for event in end_events if checker.is_detection_pure(event)]
+    rewrite_storage = PatternStorage(match_n=3)
+    rewrite_storage.record_many(pure_end_events)
+    return rewrite_storage.sample_events(samples_per_pattern), len(end_events) - len(pure_end_events)
+
+
 def main():
     setup_logging()
     args = parse_args(DEFAULT_WORKLOAD, INCLUDE_LOOKALIKES, BENCHMARK_SAMPLES_PER_PATTERN)
@@ -125,9 +135,14 @@ def main():
     end_events = [e for e in all_events if isinstance(e, PatternEndEvent)]
     pattern_storage.record_many(end_events)
 
+    checker = GroundTruthChecker(workload, include_lookalikes=args.include_lookalikes)
+    benchmark_events, impure_count = sample_pure_detections(end_events, checker, args.samples_per_pattern)
+    if impure_count:
+        logger.info("Skipping %d impure detections before rewriting.", impure_count)
+
     # Storage groups occurrences by fingerprint; benchmark a representative sample
-    # per distinct pattern rather than every occurrence.
-    benchmark_events = pattern_storage.sample_events(args.samples_per_pattern)
+    # per distinct pattern rather than every occurrence. Sampling has already
+    # excluded impure detections, so none can reach the rewriter.
 
     rewriters = Rewriters()
     rewritten = [
@@ -146,9 +161,7 @@ def main():
     for informer in informers:
         informer.inform(final=True, benchmarks=benchmark_map)
 
-    GroundTruthChecker(workload, include_lookalikes=args.include_lookalikes).check(
-        end_events, pattern_types=enabled_pattern_types
-    )
+    checker.check(end_events, pattern_types=enabled_pattern_types)
 
 
 if __name__ == "__main__":

@@ -57,6 +57,12 @@ class DetectionMatchResult:
     clean_query_indices: list[int]
     # Which ground truth burst(s) this detection overlaps with
     overlapping_burst_ids: list[int]
+    # Gini impurity over the detection's ground-truth burst assignments.
+    gini_impurity: float
+
+    @property
+    def is_pure(self) -> bool:
+        return self.gini_impurity == 0.0
 
     @property
     def is_true_positive(self) -> bool:
@@ -106,6 +112,8 @@ class PatternTypeStats:
     false_positives: int = 0
     partial_detections: int = 0
     precision_credit: float = 0.0
+    gini_impurity_sum: float = 0.0
+    impure_detections: int = 0
     # Recall side (ground-truth-instance-level)
     fully_covered: int = 0  # TP on recall side
     partially_covered: int = 0  # partial on recall side
@@ -127,6 +135,10 @@ class PatternTypeStats:
     def precision(self) -> float | None:
         # Soft precision: mean per-detection purity (fraction of correctly typed indices).
         return safe_div(self.precision_credit, self.detection_count)
+
+    @property
+    def gini_impurity(self) -> float | None:
+        return safe_div(self.gini_impurity_sum, self.detection_count)
 
     @property
     def recall(self) -> float | None:
@@ -160,6 +172,7 @@ class CheckerReport:
     overall_precision: float | None
     overall_recall: float | None
     overall_f1: float | None
+    overall_gini_impurity: float | None
     overall_instance_precision: float | None
     overall_instance_recall: float | None
     overall_instance_f1: float | None
@@ -184,6 +197,23 @@ class GroundTruthChecker:
             pattern = entry.lookalike_for
         return PatternType(pattern) if pattern is not None else None
 
+    @staticmethod
+    def _burst_key(entry: WorkloadEntry) -> object:
+        # Missing burst IDs represent unknown, distinct instances rather than one
+        # shared burst. This matches the ground-truth reconstruction semantics.
+        return entry.burst_id if entry.burst_id is not None else ("_no_burst", entry.idx)
+
+    def detection_gini_impurity(self, end_event: PatternEndEvent) -> float:
+        """Return 1 - sum(p_i^2) over the event's burst assignments."""
+        if not end_event.records:
+            return 1.0
+        burst_counts = Counter(self._burst_key(self.workload.entries[record.idx]) for record in end_event.records)
+        total = len(end_event.records)
+        return 1.0 - sum((count / total) ** 2 for count in burst_counts.values())
+
+    def is_detection_pure(self, end_event: PatternEndEvent) -> bool:
+        return self.detection_gini_impurity(end_event) == 0.0
+
     # ── Ground truth reconstruction ──────────────────────────────────────────
 
     def _build_ground_truth(self) -> list[GroundTruthInstance]:
@@ -198,7 +228,7 @@ class GroundTruthChecker:
                 continue
             # burst_id is optional; entries without one must not collapse into a
             # single instance, so key each on its own idx instead of a shared None.
-            burst_key = entry.burst_id if entry.burst_id is not None else ("_no_burst", entry.idx)
+            burst_key = self._burst_key(entry)
             groups[(pattern, burst_key)].append(entry.idx)
 
         return [
@@ -237,6 +267,7 @@ class GroundTruthChecker:
             wrong_type_indices=wrong_type,
             clean_query_indices=clean,
             overlapping_burst_ids=sorted(overlapping_bursts),
+            gini_impurity=self.detection_gini_impurity(end_event),
         )
 
     def _match_ground_truth(
@@ -340,9 +371,10 @@ class GroundTruthChecker:
             overall_precision=overall[0],
             overall_recall=overall[1],
             overall_f1=overall[2],
-            overall_instance_precision=overall[3],
-            overall_instance_recall=overall[4],
-            overall_instance_f1=overall[5],
+            overall_gini_impurity=overall[3],
+            overall_instance_precision=overall[4],
+            overall_instance_recall=overall[5],
+            overall_instance_f1=overall[6],
             detection_results=detection_results,
             gt_results=gt_results,
         )
@@ -378,6 +410,8 @@ class GroundTruthChecker:
             detected_size = len(dr.detected_indices)
             if detected_size:
                 stats.precision_credit += len(dr.matching_indices) / detected_size
+            stats.gini_impurity_sum += dr.gini_impurity
+            stats.impure_detections += not dr.is_pure
             if dr.is_true_positive:
                 stats.true_positives += 1
             elif dr.is_false_positive:
@@ -407,6 +441,7 @@ class GroundTruthChecker:
 
         precision = safe_div(sum(s.precision_credit for s in per_type.values()), total_detections)
         recall = safe_div(sum(s.recall_credit for s in per_type.values()), total_gt_instances)
+        gini_impurity = safe_div(sum(s.gini_impurity_sum for s in per_type.values()), total_detections)
 
         total_instance_tp = sum(s.instance_tp for s in per_type.values())
         instance_precision = safe_div(total_instance_tp, total_detections)
@@ -416,6 +451,7 @@ class GroundTruthChecker:
             precision,
             recall,
             f1_score(precision, recall),
+            gini_impurity,
             instance_precision,
             instance_recall,
             f1_score(instance_precision, instance_recall),
@@ -431,15 +467,17 @@ class GroundTruthChecker:
         pct = self._fmt_pct
         header = (
             f"  {'TYPE':<7} {'P':>6} {'R':>6} {'F1':>6}  │ "
+            f"{'GImp':>6} {'Imp':>4}  │ "
             f"{'iP':>6} {'iR':>6} {'iF1':>6}  │ "
             f"{'GT':>4} {'FP':>3} {'FN':>3} {'Mrg':>4} {'Spl':>4}"
         )
         sep = "─" * len(header)
         thick = "═" * len(header)
 
-        def render(label, p, r, f, ip, ir, if_, gt, fp, fn, mrg, spl) -> None:
+        def render(label, p, r, f, gini, imp, ip, ir, if_, gt, fp, fn, mrg, spl) -> None:
             logger.info(
                 f"  {label:<7} {pct(p):>6} {pct(r):>6} {pct(f):>6}  │ "
+                f"{pct(gini):>6} {imp:>4}  │ "
                 f"{pct(ip):>6} {pct(ir):>6} {pct(if_):>6}  │ "
                 f"{gt:>4} {fp:>3} {fn:>3} {mrg:>4} {spl:>4}"
             )
@@ -447,7 +485,10 @@ class GroundTruthChecker:
         logger.info(thick)
         logger.info(f"  GROUND TRUTH REPORT  │  {report.run_label}  │  {report.timestamp}")
         logger.info(thick)
-        logger.info("  type = labeling (P/R/F1)   ·   inst = boundary (iP/iR/iF1, penalises merge/split)")
+        logger.info(
+            "  type = labeling (P/R/F1)   ·   GImp = mean Gini impurity   ·   "
+            "inst = boundary (iP/iR/iF1, penalises merge/split)"
+        )
         logger.info(sep)
         logger.info(header)
         logger.info(sep)
@@ -461,6 +502,8 @@ class GroundTruthChecker:
                 s.precision,
                 s.recall,
                 s.f1,
+                s.gini_impurity,
+                s.impure_detections,
                 s.instance_precision,
                 s.instance_recall,
                 s.instance_f1,
@@ -477,6 +520,8 @@ class GroundTruthChecker:
             report.overall_precision,
             report.overall_recall,
             report.overall_f1,
+            report.overall_gini_impurity,
+            sum(s.impure_detections for s in report.per_type.values()),
             report.overall_instance_precision,
             report.overall_instance_recall,
             report.overall_instance_f1,
@@ -510,7 +555,8 @@ class GroundTruthChecker:
                     f"matching={len(dr.matching_indices)}  "
                     f"wrong_type={len(dr.wrong_type_indices)}  "
                     f"clean_included={len(dr.clean_query_indices)}  "
-                    f"bursts={dr.overlapping_burst_ids}"
+                    f"bursts={dr.overlapping_burst_ids}  "
+                    f"gini_impurity={dr.gini_impurity:.3f}"
                 )
 
         if fp_detections:
@@ -572,6 +618,7 @@ class GroundTruthChecker:
                 "precision": report.overall_precision,
                 "recall": report.overall_recall,
                 "f1": report.overall_f1,
+                "gini_impurity": report.overall_gini_impurity,
                 "instance_precision": report.overall_instance_precision,
                 "instance_recall": report.overall_instance_recall,
                 "instance_f1": report.overall_instance_f1,
@@ -585,6 +632,8 @@ class GroundTruthChecker:
                     "false_positives": v.false_positives,
                     "partial_detections": v.partial_detections,
                     "precision_credit": v.precision_credit,
+                    "gini_impurity": v.gini_impurity,
+                    "impure_detections": v.impure_detections,
                     "fully_covered_gt": v.fully_covered,
                     "partially_covered_gt": v.partially_covered,
                     "missed_gt": v.missed,
@@ -609,6 +658,8 @@ class GroundTruthChecker:
                     "wrong_type": len(dr.wrong_type_indices),
                     "clean_included": len(dr.clean_query_indices),
                     "overlapping_bursts": dr.overlapping_burst_ids,
+                    "gini_impurity": dr.gini_impurity,
+                    "pure": dr.is_pure,
                     "detected_indices": dr.detected_indices,
                 }
                 for dr in report.detection_results
